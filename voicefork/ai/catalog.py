@@ -130,18 +130,23 @@ def _match_index(pth: str, indexes: list[str]) -> str | None:
 
 
 # ---------------------------------------------------------------- install
-def install_from_repo(repo_id: str, voice: VoiceFile, name: str, with_index: bool = True) -> Path:
+def install_from_repo(repo_id: str, voice: VoiceFile, name: str, with_index: bool = True,
+                      progress=None) -> Path:
+    """Download and install a repo voice. progress(done_bytes, total_bytes) is called as each
+    file downloads (per-file totals)."""
     from huggingface_hub import hf_hub_download
 
     dest = _new_voice_dir(name)
     try:
-        local = Path(hf_hub_download(repo_id, voice.path))
-        if voice.path.lower().endswith(".zip"):
-            _extract_zip(local, dest)
-        else:
-            shutil.copy2(local, dest / PurePosixPath(voice.path).name)
-            if with_index and voice.index:
-                shutil.copy2(Path(hf_hub_download(repo_id, voice.index)), dest / PurePosixPath(voice.index).name)
+        with assets.hf_progress(progress):
+            local = Path(hf_hub_download(repo_id, voice.path))
+            if voice.path.lower().endswith(".zip"):
+                _extract_zip(local, dest)
+            else:
+                shutil.copy2(local, dest / PurePosixPath(voice.path).name)
+                if with_index and voice.index:
+                    shutil.copy2(Path(hf_hub_download(repo_id, voice.index)),
+                                 dest / PurePosixPath(voice.index).name)
         _check(dest)
         return dest
     except Exception:

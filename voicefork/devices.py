@@ -26,6 +26,23 @@ def is_virtual(name: str) -> bool:
     return any(h.lower() in n for h in VIRTUAL_HINTS)
 
 
+# Linux: PCMs that route through PipeWire/PulseAudio instead of grabbing the sound
+# card exclusively. Opening a raw ALSA "hw:" device while PipeWire owns the card fails
+# with PaErrorCode -9985 (device unavailable), so prefer these shared PCMs for capture.
+LINUX_SHARED_PCMS = ("pipewire", "pulse", "default")
+
+
+def _linux_shared_device(devices, channel_key: str):
+    """Index of the first shared PipeWire/Pulse PCM with the given channels, or None."""
+    for want in LINUX_SHARED_PCMS:
+        for i, d in enumerate(devices):
+            name = (d["name"] or "").lower()
+            if d[channel_key] > 0 and (name == want or name.startswith(want + ":")
+                                       or name.startswith(want + " ")):
+                return i
+    return None
+
+
 def has_virtual_cable(devices) -> bool:
     """True if some playback device is a virtual cable (other apps can then hear us as a mic)."""
     return any(d["max_output_channels"] > 0 and is_virtual(d["name"]) for d in devices)
@@ -125,6 +142,10 @@ def find_device(query: str | int | None, kind: str) -> int:
                 "or pass --output explicitly.")
         return hits[0]
 
+    if kind == "input" and sys.platform.startswith("linux"):
+        shared = _linux_shared_device(devices, "max_input_channels")
+        if shared is not None:
+            return shared
     if pref is not None:
         idx = sd.query_hostapis(pref)["default_input_device"]
         if idx >= 0:
@@ -137,3 +158,59 @@ def wasapi_settings(device: int):
     if hostapi_name(sd.query_devices(device)["hostapi"]) == "Windows WASAPI":
         return sd.WasapiSettings(auto_convert=True)
     return None
+
+
+# --- One-click VB-CABLE install (Windows) -------------------------------------
+# We download VB-Audio's official driver pack on demand and run their own setup;
+# we never re-host their binary, so this is use-not-redistribution. VB-CABLE is
+# free donationware by VB-Audio (https://vb-audio.com/Cable/). A kernel audio
+# driver needs admin rights and, by Windows design, a one-time "install this
+# device software?" trust prompt that cannot be suppressed; a reboot follows.
+CABLE_PACK_URL = "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack46.zip"
+
+
+def install_cable(log=lambda s: None) -> bool:
+    """Download VB-CABLE's official pack, unzip it, and launch its setup elevated.
+
+    Returns True once the installer has been started. The driver install itself,
+    the Windows trust prompt and the reboot all happen outside this process, so a
+    True return means "handed off to VB-CABLE's setup", not "installed". Windows
+    only; raises RuntimeError elsewhere or if the handoff fails.
+    """
+    if sys.platform != "win32":
+        raise RuntimeError("Automatic install is Windows-only. Use the Download button instead.")
+    import ctypes
+    import os
+    import tempfile
+    import urllib.request
+    import zipfile
+
+    tmp = tempfile.mkdtemp(prefix="voicefork_cable_")
+    zip_path = os.path.join(tmp, "vbcable.zip")
+
+    log("Downloading VB-CABLE…")
+    urllib.request.urlretrieve(CABLE_PACK_URL, zip_path)  # VB-Audio's own server
+
+    log("Extracting…")
+    with zipfile.ZipFile(zip_path) as z:
+        z.extractall(tmp)
+
+    # 64-bit setup on 64-bit Python, else the 32-bit one; fall back to whatever shipped.
+    exe = "VBCABLE_Setup_x64.exe" if sys.maxsize > 2 ** 32 else "VBCABLE_Setup.exe"
+    setup = os.path.join(tmp, exe)
+    if not os.path.exists(setup):
+        cands = [f for f in os.listdir(tmp)
+                 if f.lower().startswith("vbcable_setup") and f.lower().endswith(".exe")]
+        if not cands:
+            raise RuntimeError("Setup program not found in the VB-CABLE download.")
+        setup = os.path.join(tmp, cands[0])
+
+    log("Starting the installer — accept the Windows prompt…")
+    # ShellExecute 'runas' → UAC elevation; "-i -h" = install with VB-CABLE's own UI hidden.
+    # (The separate Windows driver-trust dialog still shows; that one is not suppressible.)
+    rc = ctypes.windll.shell32.ShellExecuteW(None, "runas", setup, "-i -h", tmp, 1)
+    if rc <= 32:  # <=32 is a ShellExecute error (e.g. 1223 path = user declined the admin prompt)
+        raise RuntimeError(
+            "Couldn't start the installer — the admin prompt may have been declined. "
+            "You can use the Download button and run it manually instead.")
+    return True

@@ -131,7 +131,11 @@ def main(argv=None) -> None:
 
     def cmd_shortcut(_args):
         from .shortcut import create
-        print(create())
+        msg = create()
+        print(msg)
+        # Non-zero exit on failure so the launcher knows not to mark it done and retries.
+        if not msg.startswith("Voicefork shortcut added"):
+            sys.exit(1)
     sub.add_parser("shortcut", help="add Voicefork to the desktop and Start menu (Windows)").set_defaults(func=cmd_shortcut)
 
     from .ai.cli import register as register_ai

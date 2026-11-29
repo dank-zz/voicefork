@@ -15,10 +15,12 @@ Voicefork never uploads your audio, recordings, keystrokes or files. It only dow
 | Voices you search for, preview or install | huggingface.co | Only in the *Get voices* window | `voicefork/ai/catalog.py`, `voicefork/ai/preview.py` |
 | Training base models | huggingface.co/lj1995/VoiceConversionWebUI | First *Make my voice* run | `voicefork/ai/training.py` |
 | "Is there a new version?" | api.github.com (this repo's latest release) | At most once a day; off with Offline mode or `VOICEFORK_NO_UPDATE_CHECK=1` | `voicefork/updates.py` |
+| VB-CABLE driver pack | download.vb-audio.com | One-time, only when you click *Install* on the virtual-mic setup | `voicefork/devices.py` |
 | Python packages | pypi.org, download.pytorch.org | Setup, by `Start Voicefork.bat` | `Start Voicefork.bat` |
 
-There is no account, no analytics and no telemetry of our own. Buttons like *Download VB-CABLE*
-just open a web page in your browser.
+There is no account, no analytics and no telemetry of our own.
+
+When you click **Install** on the virtual-mic setup, Voicefork downloads VB-Audio's official VB-CABLE pack from `download.vb-audio.com` and runs their signed installer with admin rights (one Windows driver prompt, then a reboot). It is never bundled or re-hosted. Code: `voicefork/devices.py`.
 
 ### Offline mode
 

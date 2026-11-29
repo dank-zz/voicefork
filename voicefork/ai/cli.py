@@ -114,7 +114,7 @@ def cmd_run(args) -> None:
         print(f"GPU: {torch.cuda.get_device_name(device)} (fp16)")
     shared = SharedModels(device, half)
     vs = VoiceSettings(pitch=args.pitch, formant=args.formant, index_rate=args.index_rate,
-                       f0_method=args.f0)
+                       protect=args.protect, f0_method=args.f0)
 
     def load(name: str) -> RVCVoice:
         pth, idx = assets.find_voice(name)
@@ -138,12 +138,13 @@ def cmd_run(args) -> None:
     print(f"Output: [{out}] {sd.query_devices(out)['name']}  @ {eng.sr} Hz")
     print(f"Delay ~{eng.latency_ms:.0f} ms\n")
     print("Commands:  +/-  pitch by semitone   p <n> set pitch   f <n> formant   i <0-1> index mix")
+    print("           pr <0-0.5> protect (lower = keep more of your own consonants/breath)")
     print("           v <name|number> switch voice   b bypass (your real voice)   m mute")
     print("           Enter = status   q = quit\n")
     voices = assets.list_voices()
     try:
         while True:
-            cmd = input(f"[{eng.voice.name} p{vs.pitch:+g} f{vs.formant:+g}"
+            cmd = input(f"[{eng.voice.name} p{vs.pitch:+g} f{vs.formant:+g} pr{vs.protect:g}"
                         f"{' BYPASS' if eng.bypass else ''}{' MUTED' if eng.muted else ''}]> ").strip()
             low = cmd.lower()
             try:
@@ -159,6 +160,8 @@ def cmd_run(args) -> None:
                     vs.index_rate = max(0.0, min(1.0, float(cmd[2:])))
                     if eng.voice.index is None and vs.index_rate > 0:
                         print("this voice has no .index loaded (start with --index-rate > 0)")
+                elif low.startswith("pr "):
+                    vs.protect = max(0.0, min(0.5, float(cmd[3:])))
                 elif low.startswith("v "):
                     arg = cmd[2:].strip()
                     if arg.isdigit() and 1 <= int(arg) <= len(voices):
@@ -207,6 +210,8 @@ def register(sub) -> None:
     a.add_argument("--formant", type=float, default=0.0, help="timbre shift in semitones (-2..2)")
     a.add_argument("--index-rate", type=float, default=0.0,
                    help="0-1; >0 loads the .index for closer timbre (slightly slower, can slur)")
+    a.add_argument("--protect", type=float, default=0.33,
+                   help="0-0.5; keep your own unvoiced consonants/breath (lower = more protection, 0.5 = off)")
     a.add_argument("--f0", choices=["rmvpe", "fcpe"], default="rmvpe",
                    help="pitch tracker: rmvpe = cleanest, fcpe = fastest")
     a.add_argument("--block", type=float, default=0.12, help="seconds per chunk (delay vs. GPU headroom)")

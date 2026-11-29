@@ -15,3 +15,7 @@ dist/
 *.wav
 *.flac
 crash-log.txt
+
+# local backups / build venv
+*.bak
+.build-venv/

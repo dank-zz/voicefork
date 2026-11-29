@@ -67,10 +67,10 @@ copy /b /y "%TEMP%\voicefork-req.txt" "%ROOT%.venv\.ready" >nul
 echo  Done.
 
 :run
-rem once per install: put Voicefork on the desktop and in the Start menu
+rem once per install: put Voicefork on the desktop and in the Start menu.
+rem Only record success (&&) so a failed attempt is retried on the next launch.
 if not exist "%ROOT%.venv\.shortcut" (
-    "%VPY%" -m voicefork shortcut
-    echo made> "%ROOT%.venv\.shortcut"
+    "%VPY%" -m voicefork shortcut && echo made> "%ROOT%.venv\.shortcut"
 )
 rem no console window; if the app crashes the reason ends up in crash-log.txt
 start "" "%ROOT%.venv\Scripts\pythonw.exe" -m voicefork gui

@@ -21,11 +21,14 @@ from .presets import build_chain
 class VoiceEngine:
     def __init__(self, input_device: int, output_device: int, samplerate: int = 48000,
                  blocksize: int = 256, preset: str = "clean", gate_db: float = -50.0,
-                 gain_db: float = 0.0, fried: float = 0.0):
+                 gain_db: float = 0.0, fried: float = 0.0, mix: float = 1.0):
         self.input_device, self.output_device = input_device, output_device
         self.sr, self.blocksize = samplerate, blocksize
         self.gate_db, self.gain_db = gate_db, gain_db
         self.fried = fried
+        # Dry/wet mix for the whole effect chain: 1.0 = full effect, 0.0 = dry mic.
+        # A plain float the audio thread reads each block; no chain rebuild needed.
+        self.mix = max(0.0, min(1.0, float(mix)))
         self.preset = preset
         self._chain = build_chain(preset, samplerate, gate_db, gain_db, fried)
         self._pending: queue.SimpleQueue = queue.SimpleQueue()
@@ -56,6 +59,12 @@ class VoiceEngine:
         self.fried = max(0.0, min(1.0, float(amount)))
         self.set_preset(self.preset)
 
+    def set_mix(self, mix: float) -> None:
+        """0..1 dry/wet mix for the effect ('Intensity'). 1 = full effect, 0 = dry mic.
+        Just an attribute write — the audio thread blends raw input with the processed
+        signal per block, so it takes effect immediately with no chain rebuild."""
+        self.mix = max(0.0, min(1.0, float(mix)))
+
     def toggle_mute(self) -> bool:
         self.muted = not self.muted
         return self.muted
@@ -80,6 +89,14 @@ class VoiceEngine:
             self._chain = new
         else:
             y = self._chain.process(x)
+
+        # Dry/wet mix: blend the raw mic (dry) with the processed signal (wet). Cheap
+        # per-block linear blend, length-matched to the output; mix == 1 is a no-op so
+        # the full-effect path stays bit-for-bit what it was before.
+        mix = self.mix
+        if mix < 1.0:
+            dry = x if len(x) == len(y) else x[:len(y)]
+            y = y * mix + dry * (1.0 - mix)
 
         if self.muted:
             y = np.zeros_like(y)

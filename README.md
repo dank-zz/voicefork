@@ -29,6 +29,21 @@ for Discord, OBS and games. No account, no paywall, and it runs 100% on your own
   **Offline mode** blocks even that, and [SECURITY.md](SECURITY.md) shows how to check it yourself
   with Portmaster or Wireshark.
 
+## Screenshots
+
+|  |  |
+|---|---|
+| **AI voices** - browse, blend, pitch / formant, speed modes | ![AI voices](docs/screenshot.png) |
+| **Effects** - presets plus Mic fry; runs on any PC | ![Effects](docs/ui-effects.png) |
+| **Soundboard** - drop in clips and hotkey them | ![Soundboard](docs/ui-soundboard.png) |
+| **Settings** - devices, noise gate, offline mode, advanced | ![Settings](docs/ui-settings.png) |
+
+**Get voices** - starter packs, Hugging Face search, install from file, and a community index:
+
+|  |  |  |  |
+|---|---|---|---|
+| ![Starter voices](docs/ui-getvoices-starter.png) | ![Search Hugging Face](docs/ui-getvoices-search.png) | ![Install from file](docs/ui-getvoices-file.png) | ![Community](docs/ui-getvoices-community.png) |
+
 ## Requirements
 
 | | Minimum | Recommended |
@@ -57,8 +72,8 @@ GTX 16-series cards may produce silent or garbled AI voices. Fixes are planned.
 3. Double-click **`Start Voicefork.bat`**. The first run installs everything (5-15 minutes; AI
    voices are a big download) and adds a **Voicefork** shortcut to your desktop and Start menu.
    From then on, open it like any other app. You can pin it to the taskbar from the Start menu.
-4. **For Discord/OBS/games:** the app shows a red bar until a virtual mic exists. Click it and follow
-   the steps (install the free [VB-CABLE](https://vb-audio.com/Cable/), restart your PC).
+4. **For Discord/OBS/games:** the app shows a red bar until a virtual mic exists. Click it and press
+   **Install** - Voicefork downloads and launches VB-CABLE's own installer for you (one required Windows driver prompt, then a restart).
    Then in Discord: *Settings → Voice & Video → Input Device → **CABLE Output***, and turn off
    Discord's noise suppression (Krisp), which fights the effects.
 

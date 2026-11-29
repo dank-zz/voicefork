@@ -1,5 +1,29 @@
 # Changelog
 
+## v0.1.5
+
+**Redesigned interface**
+
+- A new layout: a **left sidebar** (Effects / AI Voices / Soundboard / Settings), **icon-on-top tiles**, a **parameter panel** on the right, and a persistent **Go live** bar. Everything reflows cleanly as you resize the window.
+- **Intensity** now mixes dry/wet, so every effect fades smoothly from clean to full.
+- Save your own **Custom** effect presets.
+- An **Advanced** panel for power users: fp16, CUDA graphs, worker threads, buffer-drop and the data-folder location.
+- Loading/progress bars on every load, so nothing looks frozen.
+
+**Setup that just works**
+
+- **One-click VB-CABLE install:** when no virtual mic is found, Voicefork downloads and launches VB-Audio's official installer for you (you still get the one required Windows driver prompt and a reboot). It's offered automatically on first run.
+- **Desktop / Start-menu shortcut fixed** for OneDrive users - it was being written to a redirected folder you never saw. It now uses Windows' Known Folder API and retries if it fails.
+
+**Cleaner voices**
+
+- Optional **post-EQ** and **clean-input** processing for less metallic, more natural AI voices. Similarity default tuned to 0.4.
+
+**Stability**
+
+- Fixed a **crash while recording a voice sample** (a thread race when stopping).
+- Smaller fixes: Enter-key behaviour, the virtual-mic re-prompt, and the taskbar showing the Python icon instead of Voicefork's.
+
 ## v0.1.4.1
 
 - **Fixed first-time setup closing instantly on a fresh download** ("and was unexpected at this time" - a black window that flashed and vanished). The new Python 3.10 - 3.13 check broke the launcher before anything was installed, so nothing ever got set up. Setup now runs correctly on the first try. If you were stuck on this, download v0.1.4.1 and run it again.

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Voicefork
+GenericName=Voice Changer
+Comment=Free, open-source real-time voice changer
+Exec=voicefork gui
+Icon=voicefork
+Terminal=false
+Categories=AudioVideo;Audio;
+StartupNotify=true

@@ -77,6 +77,7 @@ class VoiceSettings:
     pitch: float = 0.0          # semitones (+12 = male -> female range)
     formant: float = 0.0        # semitones of timbre shift (-2..+2 is plenty)
     index_rate: float = 0.0     # 0..1, how much to pull timbre toward the training set
+    protect: float = 0.33       # 0..0.5, keep your own unvoiced consonants/breath (lower = more protection; 0.5 = off)
     f0_method: str = "rmvpe"    # 'rmvpe' (cleanest) or 'fcpe' (fastest)
     extra: dict = field(default_factory=dict)
 
@@ -154,6 +155,12 @@ class RVCVoice:
         feats = torch.cat((feats, feats[:, -1:, :]), 1)
         t2 = self._now()
 
+        # protect: keep the speaker's own unvoiced frames (consonants, breath) instead of
+        # letting the index/voice network re-synthesise them, which is what sounds "AI".
+        # Stash the raw content features now, before the index pulls them toward the model.
+        protect_on = self.if_f0 and self.s.protect < 0.5
+        feats0 = feats.clone() if protect_on else None
+
         if self.index is not None and self.s.index_rate > 0:
             npy = feats[0][skip_head // 2:].cpu().numpy().astype("float32")
             score, ix = self.index.search(npy, k=8)
@@ -186,6 +193,14 @@ class RVCVoice:
         t4 = self._now()
 
         feats = F.interpolate(feats.permute(0, 2, 1), scale_factor=2).permute(0, 2, 1)[:, :p_len, :]
+        if protect_on:
+            # blend raw features back in on unvoiced frames (pitch == 0); protect is the
+            # amount of the model's version kept there (0 = all original, 0.5 = all model).
+            feats0 = F.interpolate(feats0.permute(0, 2, 1), scale_factor=2).permute(0, 2, 1)[:, :p_len, :]
+            pitchff = torch.ones_like(cache_pitchf)
+            pitchff[cache_pitchf <= 0] = self.s.protect
+            pitchff = pitchff.unsqueeze(-1)
+            feats = (feats * pitchff + feats0 * (1 - pitchff)).to(feats0.dtype)
         p_len_t = torch.LongTensor([p_len]).to(self.device)
         sid = torch.LongTensor([0]).to(self.device)
         key = f"{skip_head}-{return_length}-{return_length2}"

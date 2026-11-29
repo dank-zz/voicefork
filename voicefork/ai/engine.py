@@ -22,6 +22,8 @@ import torch.nn.functional as F
 import torchaudio.transforms as tat
 
 from .. import effects as fx
+from .. import postfx as postfx_mod
+from .. import clean_input as clean_input_mod
 from ..devices import wasapi_settings
 from ..presets import build_chain
 from .rvc import RVCVoice
@@ -36,6 +38,12 @@ class StreamSettings:
     gate_db: float = -50.0        # silence below this before conversion (no AI 'breathing')
     rms_mix: float = 0.0          # 0 = follow your mic's loudness envelope, 1 = model's own
     post_preset: str | None = None  # e.g. "radio" to add effects after the AI voice
+    # --- v0.2 advanced / smoothness knobs (all off/neutral by default) --------
+    drop_enabled: bool = False       # if the GPU falls behind, drop a block (tiny gap) vs. growing lag
+    drop_threshold: float = 1.0      # drop when the previous block's load >= this (1.0 = real-time budget)
+    chunk_rate_cap: float = 0.0      # 0 = off; else cap GPU chunks/sec by raising the block time ("give games priority")
+    clean_input: bool = False        # run DeepFilterNet on the mic BEFORE RVC (needs the df package)
+    postfx: "postfx_mod.PostFXSettings | None" = None  # subtle post-conversion polish chain
 
 
 class AIVoiceEngine:
@@ -55,8 +63,10 @@ class AIVoiceEngine:
         self.infer_ms = 0.0
         self.load = 0.0
         self.xruns = 0
+        self.drops = 0           # blocks skipped by the buffer-drop rule (smoothness)
         self.peak_out = 0.0
         self.peak_in = 0.0
+        self.clean_error: str | None = None
         configure_cuda_graph(self.device)
         self._build()
 
@@ -67,7 +77,13 @@ class AIVoiceEngine:
     def _build(self):
         dev = self.device
         self.zc = self.sr // 100  # 10 ms
-        self.block_frame = self._frames(self.st.block_time)
+        # "Give games priority": fewer, larger GPU chunks/sec leaves more GPU for
+        # the game, at the cost of a little more delay. Done by raising block time.
+        bt = self.st.block_time
+        if self.st.chunk_rate_cap and self.st.chunk_rate_cap > 0:
+            bt = max(bt, 1.0 / float(self.st.chunk_rate_cap))
+        self.eff_block_time = bt
+        self.block_frame = self._frames(bt)
         self.block_frame_16k = 160 * self.block_frame // self.zc
         self.crossfade_frame = self._frames(self.st.crossfade_time)
         self.sola_buffer_frame = min(self.crossfade_frame, 4 * self.zc)
@@ -86,11 +102,23 @@ class AIVoiceEngine:
         self.resampler = tat.Resample(self.sr, 16000, dtype=torch.float32).to(dev)
         self.gate = fx.NoiseGate(self.sr, threshold_db=self.st.gate_db) if self.st.gate_db > -120 else None
         self.post = build_chain(self.st.post_preset, self.sr, gate_db=None) if self.st.post_preset else None
+        # optional subtle post-conversion polish (off unless enabled)
+        self.postfx = (postfx_mod.PostFX(self.sr, self.st.postfx)
+                       if self.st.postfx is not None and self.st.postfx.enabled else None)
+        # optional DeepFilterNet clean-input stage (guarded; off unless enabled + installed)
+        self.clean = None
+        if self.st.clean_input:
+            self.clean = clean_input_mod.CleanInput(self.sr, self.device)
+            self.clean_error = None if self.clean.ok else self.clean.error
 
     def _reset(self):
         for t in (self.input_wav, self.input_wav_res, self.sola_buffer):
             t.zero_()
         self.voice.reset_state()
+        if self.postfx is not None:
+            self.postfx.reset()
+        if self.clean is not None:
+            self.clean.reset()
 
     def prewarm(self):
         """Run a few blocks of silence-ish audio so CUDA graphs/kernels are compiled before going live."""
@@ -141,6 +169,20 @@ class AIVoiceEngine:
         self.st.post_preset = preset if preset and preset != "clean" else None
         self.post = build_chain(self.st.post_preset, self.sr, gate_db=None) if self.st.post_preset else None
 
+    def set_drop(self, enabled: bool, threshold: float | None = None):
+        """Buffer-drop rule. Safe while live (plain attribute writes read by the
+        audio thread each block)."""
+        self.st.drop_enabled = bool(enabled)
+        if threshold is not None:
+            self.st.drop_threshold = float(threshold)
+
+    def set_postfx(self, settings):
+        """Swap the post-conversion polish chain. Safe while live: the new chain
+        is built here and swapped in with one attribute assignment."""
+        self.st.postfx = settings
+        self.postfx = (postfx_mod.PostFX(self.sr, settings)
+                       if settings is not None and settings.enabled else None)
+
     # ---- per-block processing ----------------------------------------------
     def _rms(self, x: torch.Tensor, n: int) -> torch.Tensor:
         frame, hop = 4 * self.zc, self.zc
@@ -148,8 +190,11 @@ class AIVoiceEngine:
         r = torch.sqrt((padded.unfold(0, frame, hop) ** 2).mean(-1))
         return F.interpolate(r[None, None], size=n + 1, mode="linear", align_corners=True)[0, 0, :-1]
 
-    def _process(self, mono: np.ndarray, outdata: np.ndarray):
+    def _process(self, mono: np.ndarray, outdata: np.ndarray, drop: bool = False):
         self.peak_in = float(np.max(np.abs(mono))) if len(mono) else 0.0
+        clean = self.clean  # read once: optional DeepFilterNet clean-up BEFORE conversion
+        if clean is not None and clean.ok:
+            mono = clean.process(mono)
         gate = self.gate  # read once: the UI thread may swap it
         if gate is not None:  # gate in 10 ms steps so word onsets open instantly
             zc = self.zc
@@ -165,31 +210,44 @@ class AIVoiceEngine:
         self.input_wav_res[-160 * (n // self.zc + 1):] = run_cuda_graph(
             self.resampler, "in-resample", lambda a: self.resampler(a), res_in)[160:]
 
-        if self.bypass:
-            wav = self.input_wav[self.extra_frame:].clone()
+        if drop and not self.bypass:
+            # The GPU is behind. The input context above is kept fresh (cheap), but
+            # we skip the expensive HuBERT/net_g conversion for this block and emit a
+            # short gap. Decaying the SOLA tail avoids a click when we resume. This
+            # trades a tiny gap for not letting delayed audio pile into growing lag.
+            self.drops += 1
+            self.sola_buffer.mul_(0.5)
+            y = np.zeros(self.block_frame, dtype=np.float32)
         else:
-            wav = self.voice.infer(self.input_wav_res, self.block_frame_16k,
-                                   self.skip_head, self.return_length)
-            if self.st.rms_mix < 1:
-                src = self.input_wav[self.extra_frame:][: wav.shape[0]]
-                r1 = self._rms(src, wav.shape[0])
-                r2 = torch.clamp(self._rms(wav, wav.shape[0]), min=1e-3)
-                wav = wav * torch.pow(r1 / r2, 1.0 - self.st.rms_mix)
+            if self.bypass:
+                wav = self.input_wav[self.extra_frame:].clone()
+            else:
+                wav = self.voice.infer(self.input_wav_res, self.block_frame_16k,
+                                       self.skip_head, self.return_length)
+                if self.st.rms_mix < 1:
+                    src = self.input_wav[self.extra_frame:][: wav.shape[0]]
+                    r1 = self._rms(src, wav.shape[0])
+                    r2 = torch.clamp(self._rms(wav, wav.shape[0]), min=1e-3)
+                    wav = wav * torch.pow(r1 / r2, 1.0 - self.st.rms_mix)
 
-        # SOLA: find the offset where the new chunk best matches the tail of the last one
-        conv_in = wav[None, None, : self.sola_buffer_frame + self.sola_search_frame]
-        nom = F.conv1d(conv_in, self.sola_buffer[None, None, :])
-        den = torch.sqrt(F.conv1d(conv_in ** 2, self.sola_den_kernel) + 1e-8)
-        off = int(torch.argmax(nom[0, 0] / den[0, 0]))
-        wav = wav[off:]
-        wav[: self.sola_buffer_frame] *= self.fade_in
-        wav[: self.sola_buffer_frame] += self.sola_buffer * self.fade_out
-        self.sola_buffer[:] = wav[self.block_frame: self.block_frame + self.sola_buffer_frame]
+            # SOLA: find the offset where the new chunk best matches the tail of the last one
+            conv_in = wav[None, None, : self.sola_buffer_frame + self.sola_search_frame]
+            nom = F.conv1d(conv_in, self.sola_buffer[None, None, :])
+            den = torch.sqrt(F.conv1d(conv_in ** 2, self.sola_den_kernel) + 1e-8)
+            off = int(torch.argmax(nom[0, 0] / den[0, 0]))
+            wav = wav[off:]
+            wav[: self.sola_buffer_frame] *= self.fade_in
+            wav[: self.sola_buffer_frame] += self.sola_buffer * self.fade_out
+            self.sola_buffer[:] = wav[self.block_frame: self.block_frame + self.sola_buffer_frame]
 
-        y = wav[: self.block_frame].cpu().numpy().astype(np.float32)
+            y = wav[: self.block_frame].cpu().numpy().astype(np.float32)
+
         post = self.post  # read once: the UI thread may swap it
         if post is not None:
             y = post.process(y)
+        pfx = self.postfx  # read once: subtle post-conversion polish
+        if pfx is not None:
+            y = pfx.process(y)
         if self.muted:
             y = np.zeros_like(y)
         sb = self.soundboard
@@ -208,14 +266,21 @@ class AIVoiceEngine:
         t0 = time.perf_counter()
         if status:
             self.xruns += 1
+        # Buffer-drop rule: if PortAudio reports an input overflow (we're behind)
+        # or the previous block already blew the real-time budget, skip this
+        # block's conversion so the stream can catch up instead of lagging.
+        drop = False
+        if self.st.drop_enabled:
+            over = bool(status) and bool(getattr(status, "input_overflow", False))
+            drop = over or (self.load >= self.st.drop_threshold)
         try:
-            self._process(indata[:, 0].copy(), outdata)
+            self._process(indata[:, 0].copy(), outdata, drop=drop)
         except Exception as e:  # never let an exception kill the stream silently
             outdata.fill(0)
             self.last_error = repr(e)
         dt = time.perf_counter() - t0
         self.infer_ms = dt * 1000
-        self.load = dt / self.st.block_time
+        self.load = dt / self.eff_block_time
 
     # ---- lifecycle ---------------------------------------------------------
     def start(self):
@@ -233,7 +298,7 @@ class AIVoiceEngine:
     @property
     def latency_ms(self) -> float:
         dev = sum(self.stream.latency) if self.stream else 0.0
-        return (dev + self.st.block_time + min(self.st.crossfade_time, 0.04) + 0.01) * 1000
+        return (dev + self.eff_block_time + min(self.st.crossfade_time, 0.04) + 0.01) * 1000
 
     def stop(self):
         if self.stream:

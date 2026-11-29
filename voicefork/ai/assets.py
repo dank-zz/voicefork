@@ -9,6 +9,7 @@ Voices themselves (.pth + optional .index) go in <home>/voices/<name>/.
 from __future__ import annotations
 
 import os
+from contextlib import contextmanager
 from pathlib import Path
 
 HF_REPO = "lj1995/VoiceConversionWebUI"
@@ -42,15 +43,69 @@ def missing() -> list[str]:
     return [str(p) for p in need if not p.is_file()]
 
 
-def download() -> None:
+@contextmanager
+def hf_progress(progress):
+    """Report Hugging Face download bytes to progress(done, total) for the duration of the block.
+
+    hf_hub_download has no public progress callback, so we wrap the tqdm bar it prints to
+    stderr: a tqdm subclass forwards each update to the callback. If huggingface_hub renames
+    its internal tqdm in a future release, the lookup simply finds nothing and downloads still
+    work — only the byte read-out is missing. Downloads here are sequential, so patching the
+    module attribute from the worker thread is safe.
+
+    TODO(Dank): switch to an official callback if huggingface_hub ever adds one.
+    """
+    if progress is None:
+        yield
+        return
+    try:
+        import huggingface_hub.file_download as fd
+    except Exception:  # noqa: BLE001
+        yield
+        return
+    base = None
+    try:
+        from huggingface_hub.utils import tqdm as base  # type: ignore
+    except Exception:  # noqa: BLE001
+        try:
+            from tqdm.auto import tqdm as base  # type: ignore
+        except Exception:  # noqa: BLE001
+            yield
+            return
+
+    class _ReportingTqdm(base):  # type: ignore[misc, valid-type]
+        def update(self, n=1):
+            r = super().update(n)
+            try:
+                if self.total:
+                    progress(int(self.n), int(self.total))
+            except Exception:  # noqa: BLE001 - progress must never break a download
+                pass
+            return r
+
+    targets = [name for name in ("hf_tqdm", "tqdm") if hasattr(fd, name)]
+    saved = {name: getattr(fd, name) for name in targets}
+    try:
+        for name in targets:
+            setattr(fd, name, _ReportingTqdm)
+        yield
+    finally:
+        for name, val in saved.items():
+            setattr(fd, name, val)
+
+
+def download(progress=None) -> None:
+    """Fetch the shared HuBERT + RMVPE models. progress(done_bytes, total_bytes) is called as
+    each file downloads (per-file totals)."""
     from huggingface_hub import hf_hub_download
 
     assets = home() / "assets"
-    for f in HUBERT_FILES:
-        print(f"downloading {f} ...")
-        hf_hub_download(HF_REPO, f, local_dir=assets)
-    print("downloading rmvpe.pt ...")
-    hf_hub_download(HF_REPO, "rmvpe.pt", local_dir=assets / "rmvpe")
+    with hf_progress(progress):
+        for f in HUBERT_FILES:
+            print(f"downloading {f} ...")
+            hf_hub_download(HF_REPO, f, local_dir=assets)
+        print("downloading rmvpe.pt ...")
+        hf_hub_download(HF_REPO, "rmvpe.pt", local_dir=assets / "rmvpe")
     voices_dir().mkdir(parents=True, exist_ok=True)
     print(f"\nDone. Put voices in {voices_dir() / '<name>'} (a .pth and optionally an added_*.index)")
 
@@ -130,9 +185,10 @@ def starter_files(key: str, with_index: bool | None = None) -> list[str]:
     return pick
 
 
-def get_starter_voice(key: str, with_index: bool | None = None) -> Path:
+def get_starter_voice(key: str, with_index: bool | None = None, progress=None) -> Path:
     """Download one starter voice into voices_dir()/<friendly name>.
-    Uses the Hugging Face cache, so a voice you previewed isn't downloaded twice."""
+    Uses the Hugging Face cache, so a voice you previewed isn't downloaded twice.
+    progress(done_bytes, total_bytes) is called as each file downloads (per-file totals)."""
     import shutil
 
     from huggingface_hub import hf_hub_download
@@ -140,6 +196,7 @@ def get_starter_voice(key: str, with_index: bool | None = None) -> Path:
     pick = starter_files(key, with_index)
     dest = voices_dir() / STARTER[key][1]
     dest.mkdir(parents=True, exist_ok=True)
-    for f in pick:
-        shutil.copy2(hf_hub_download(STARTER_REPO, f), dest / Path(f).name)
+    with hf_progress(progress):
+        for f in pick:
+            shutil.copy2(hf_hub_download(STARTER_REPO, f), dest / Path(f).name)
     return dest
