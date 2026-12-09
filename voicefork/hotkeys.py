@@ -12,8 +12,14 @@ signals, so no audio or UI code runs on the listener thread.
 Note: Windows doesn't deliver keys to an app running without admin rights
 while a game running *as admin* has focus. If hotkeys stop working in one
 game, run Voicefork as admin too.
+
+Linux: global hotkeys work on X11 sessions. On Wayland, desktops don't let apps watch
+the keyboard system-wide, so pynput only sees keys while an XWayland window has focus.
 """
 from __future__ import annotations
+
+import os
+import sys
 
 # pynput imports six.moves. If that happens after PySide6 is loaded, PySide6's import
 # hook trips over six's lazy importer and the app crashes on start
@@ -58,7 +64,16 @@ def pynput_key_name(key) -> str | None:
     if isinstance(key, keyboard.Key):
         return _MOD_ALIASES.get(key.name, key.name)
     vk = getattr(key, "vk", None)
-    if vk is not None:  # use the virtual key so shift/ctrl don't change '1' into '!' or '\x01'
+    if vk is not None and sys.platform.startswith("linux"):
+        # X11 keysyms: letters and digits are their ASCII codes (so 0x61-0x7A is a-z, which on Windows
+        # would be the numpad), and the keypad digits are 0xFFB0-0xFFB9.
+        if 0x30 <= vk <= 0x39 or 0x61 <= vk <= 0x7A:
+            return chr(vk)
+        if 0x41 <= vk <= 0x5A:
+            return chr(vk).lower()
+        if 0xFFB0 <= vk <= 0xFFB9:
+            return f"num{vk - 0xFFB0}"
+    elif vk is not None:  # use the virtual key so shift/ctrl don't change '1' into '!' or '\x01'
         if 0x30 <= vk <= 0x39 or 0x41 <= vk <= 0x5A:
             return chr(vk).lower()
         if 0x60 <= vk <= 0x69:
@@ -119,6 +134,7 @@ class HotkeyManager(QObject):
         self._ptt_held = False
         self._kb = self._mouse = None
         self.error: str | None = None
+        self.notice: str | None = None       # hotkeys work, but with a limit the user should know about
 
     def set_bindings(self, bindings: dict[str, str], ptt_binding: str):
         """bindings: action id -> binding string."""
@@ -129,9 +145,9 @@ class HotkeyManager(QObject):
         try:
             from pynput import keyboard, mouse
         except ImportError:
-            self.error = ("Hotkeys are off: the 'pynput' package is missing. Start Voicefork once with "
-                          "Start Voicefork.bat (it installs it), or run:  "
-                          ".venv\\Scripts\\python -m pip install pynput")
+            from .hints import LAUNCHER, pip_install
+            self.error = (f"Hotkeys are off: the 'pynput' package is missing. Start Voicefork once with "
+                          f"{LAUNCHER} (it installs it), or run:  {pip_install('pynput')}")
             return False
         except Exception as e:                # a broken install must not stop the app
             self.error = f"Hotkeys are off: pynput couldn't load ({type(e).__name__}: {e})"
@@ -146,6 +162,9 @@ class HotkeyManager(QObject):
             self.stop()
             self.error = f"Hotkeys are off: couldn't start listening ({type(e).__name__}: {e})"
             return False
+        if sys.platform.startswith("linux") and os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland":
+            self.notice = ("You're on a Wayland session: hotkeys only work while an X11/XWayland window has focus "
+                           "(a limit of Wayland, not Voicefork). For hotkeys inside games, log in with an X11 session.")
         return True
 
     def stop(self):
@@ -198,6 +217,8 @@ class HotkeyManager(QObject):
             self._release(name)
 
     def _on_click(self, _x, _y, button, pressed):
-        name = {"x1": "mouse4", "x2": "mouse5"}.get(getattr(button, "name", ""))
+        # Windows calls the side buttons x1/x2; X11 numbers them 8 (back) and 9 (forward)
+        name = {"x1": "mouse4", "x2": "mouse5", "button8": "mouse4", "button9": "mouse5"}.get(
+            getattr(button, "name", ""))
         if name:
             (self._press if pressed else self._release)(name)

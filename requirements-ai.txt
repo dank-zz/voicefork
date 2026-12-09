@@ -1,10 +1,14 @@
-# AI voices (RVC). Python 3.12 recommended. Install in two steps:
+# AI voices (RVC). Python 3.10 - 3.12 (3.12 recommended; 3.13+ has no numpy 1.x build).
 #
-# 1) PyTorch with CUDA (NVIDIA RTX 20/30/40/50 series):
-#    pip install torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+# The launchers install PyTorch for you (voicefork/_install.py picks the build):
+#   NVIDIA RTX 20+ / GTX 16:  torch==2.7.1 torchaudio==2.7.1 --index-url https://download.pytorch.org/whl/cu128
+#   NVIDIA GTX 900 / 1000:    same, with .../whl/cu126
+#   AMD / Intel on Windows:   torch==2.4.1 torchaudio==2.4.1 + torch-directml (experimental)
+#   AMD RX 6000+ on Linux:    same as NVIDIA, with .../whl/rocm6.3 (experimental)
+#   no GPU:                   same, with .../whl/cpu
 #
-# 2) Everything else:
-#    pip install -r requirements.txt -r requirements-ai.txt
+# Then everything else:
+#    pip install --only-binary=numpy,scipy -r requirements.txt -r requirements-ai.txt
 #
 # Versions follow the RVC project's tested set.
 numpy>=1.26.4,<2

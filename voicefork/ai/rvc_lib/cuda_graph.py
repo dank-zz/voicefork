@@ -26,6 +26,17 @@ _tls = threading.local()
 # session and fall back to plain eager execution. Slightly slower, but it can't
 # trip the allocator's "captures_underway" assert again.
 _session_disabled = False
+# voicefork: a graph capture and big GPU allocations in *other* threads (loading a voice,
+# a preview, the speed test) must not overlap. If an allocation runs short of memory during
+# a capture, the allocator tries to free cached blocks and trips
+#   captures_underway.empty() INTERNAL ASSERT FAILED ... CUDACachingAllocator.cpp
+# Captures hold this lock; loaders wrap their GPU work in gpu_exclusive().
+_capture_lock = threading.RLock()
+
+
+def gpu_exclusive():
+    """with gpu_exclusive(): ... keeps CUDA-graph captures from starting meanwhile."""
+    return _capture_lock
 
 
 def disable_cuda_graph(reason: str = "") -> None:
@@ -248,7 +259,8 @@ class _GraphCache:
                     self.fallback_count += 1
                     return function(*inputs)
                 try:
-                    entry = _CapturedCall(function, inputs)
+                    with _capture_lock:
+                        entry = _CapturedCall(function, inputs)
                     self.entries[signature] = entry
                     self.capture_count += 1
                     self.capture_ms += entry.capture_ms

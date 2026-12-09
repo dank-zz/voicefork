@@ -1,4 +1,9 @@
-"""Desktop and Start-menu shortcuts on Windows, so Voicefork opens like any other app.
+"""Desktop and menu shortcuts, so Voicefork opens like any other app.
+
+Linux: a freedesktop ".desktop" entry in the applications menu (and on the Desktop, if the
+user has one) pointing at "start-voicefork.sh". Written as plain text files, no helper tools.
+
+Windows:
 
 Made with Windows' built-in shortcut API. The shortcut points at "Start Voicefork.bat"
 (minimised), which keeps packages in step after an update and then opens the app without
@@ -13,11 +18,14 @@ Run again any time with:  python -m voicefork shortcut   (e.g. after moving the 
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parent.parent
 LAUNCHER = APP_DIR / "Start Voicefork.bat"
+LAUNCHER_SH = APP_DIR / "start-voicefork.sh"
+UNINSTALL_SH = APP_DIR / "uninstall-voicefork.sh"
 ICON = Path(__file__).resolve().parent / "icon.ico"
 NAME = "Voicefork"
 
@@ -82,9 +90,17 @@ def targets(desktop: bool = True, start_menu: bool = True) -> list[Path]:
 
 
 def create(desktop: bool = True, start_menu: bool = True) -> str:
+    """Make the shortcuts for this platform."""
+    if sys.platform == "win32":
+        return _create_windows(desktop, start_menu)
+    if sys.platform.startswith("linux"):
+        return _create_linux(desktop, start_menu)
+    return "Shortcuts are only made on Windows and Linux."
+
+
+# ---------------------------------------------------------------- Windows
+def _create_windows(desktop: bool, start_menu: bool) -> str:
     """Make the shortcuts with Windows' own shortcut API (no scripts, no PowerShell)."""
-    if sys.platform != "win32":
-        return "Shortcuts are only made on Windows."
     if not LAUNCHER.is_file():
         return f"Can't find {LAUNCHER.name} next to the app."
     try:
@@ -115,5 +131,107 @@ def create(desktop: bool = True, start_menu: bool = True) -> str:
         return f"Couldn't make the shortcut: {e}"
     if not made:
         return "Tried to make the shortcut but it didn't appear. Check Desktop permissions."
-    where = " and ".join(str(p.parent) for p in made)
-    return f"Voicefork shortcut added:\n  " + "\n  ".join(str(p) for p in made)
+    labels = [n for n, on in (("desktop", desktop), ("Start menu", start_menu)) if on]
+    return (f"Voicefork shortcut added to the {' and '.join(labels)}:\n  "
+            + "\n  ".join(str(p) for p in made))
+
+
+# ---------------------------------------------------------------- Linux
+def _data_home() -> Path:
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+
+
+def _desktop_dir() -> Path:
+    """The user's Desktop folder, from ~/.config/user-dirs.dirs (it can be renamed or translated)."""
+    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "user-dirs.dirs"
+    try:
+        for line in cfg.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.startswith("XDG_DESKTOP_DIR="):
+                value = line.split("=", 1)[1].strip().strip('"')
+                return Path(value.replace("$HOME", str(Path.home())))
+    except OSError:
+        pass
+    return Path.home() / "Desktop"
+
+
+def linux_targets(desktop: bool = True, start_menu: bool = True) -> list[Path]:
+    """Where the .desktop files go. The Desktop copy is skipped if the user has no Desktop folder."""
+    out = []
+    if start_menu:
+        out.append(_data_home() / "applications" / "voicefork.desktop")
+    if desktop and _desktop_dir().is_dir():
+        out.append(_desktop_dir() / "voicefork.desktop")
+    return out
+
+
+def _desktop_quote(arg: str) -> str:
+    """Quote one Exec= argument the way the Desktop Entry spec wants it."""
+    quoted = '"' + "".join("\\" + c if c in '"`$\\' else c for c in arg) + '"'
+    return quoted.replace("\\", "\\\\").replace("%", "%%")   # then the file-level escapes
+
+
+def desktop_entry(icon: str) -> str:
+    return (
+        "[Desktop Entry]\n"
+        "Type=Application\n"
+        f"Name={NAME}\n"
+        "Comment=Free, open-source voice changer\n"
+        f"Exec={_desktop_quote(str(LAUNCHER_SH))}\n"
+        f"Path={APP_DIR}\n"
+        f"Icon={icon}\n"
+        "Terminal=false\n"
+        "Categories=AudioVideo;Audio;\n"
+        "Keywords=voice;changer;microphone;effects;soundboard;\n"
+        "Actions=Uninstall;\n"
+        "\n"
+        "[Desktop Action Uninstall]\n"
+        "Name=Uninstall Voicefork\n"
+        f"Exec={_desktop_quote(str(UNINSTALL_SH))}\n"
+        f"Icon={icon}\n"
+    )
+
+
+def _install_icon() -> str:
+    """Menus want a PNG, the app ships an .ico: save its largest image into the user's icon theme.
+    Returns the icon name to use, or a stock icon if Qt can't convert it."""
+    fallback = "audio-input-microphone"
+    try:
+        from PySide6.QtGui import QImageReader
+        reader = QImageReader(str(ICON))
+        best = None
+        for i in range(max(reader.imageCount(), 1)):
+            reader.jumpToImage(i)
+            img = reader.read()
+            if not img.isNull() and (best is None or img.width() > best.width()):
+                best = img
+        if best is None:
+            return fallback
+        out = _data_home() / "icons" / "hicolor" / "256x256" / "apps" / "voicefork.png"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if not best.scaled(256, 256).save(str(out), "PNG"):
+            return fallback
+        return "voicefork"
+    except Exception:  # noqa: BLE001 - a missing icon must never stop the shortcut
+        return fallback
+
+
+def _create_linux(desktop: bool, start_menu: bool) -> str:
+    if not LAUNCHER_SH.is_file():
+        return f"Can't find {LAUNCHER_SH.name} next to the app."
+    paths = linux_targets(desktop, start_menu)
+    if not paths:
+        return "Couldn't find a place for the shortcut (no applications folder or Desktop)."
+    text = desktop_entry(_install_icon())
+    try:
+        for path in paths:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            path.chmod(0o755)    # some desktops only show .desktop files on the Desktop if they're executable
+    except OSError as e:
+        return f"Couldn't make the shortcut: {e}"
+    where = " and ".join(("applications menu" if p.parent.name == "applications" else "desktop") for p in paths)
+    msg = f"Voicefork shortcut added to your {where}."
+    if any(p.parent.name != "applications" for p in paths):
+        msg += " If the desktop icon shows a warning, right-click it and choose Allow Launching."
+    return msg

@@ -209,6 +209,43 @@ class PitchShift(Effect):
         return out.astype(F32)
 
 
+class Vibrato(Effect):
+    """Pitch wobble: a short delay line whose length swings with a slow sine (rate_hz),
+    up to depth_ms either way. Latency = depth_ms + 1 ms."""
+
+    def __init__(self, sr: int, rate_hz: float = 5.0, depth_ms: float = 2.0):
+        self.step = 2 * math.pi * rate_hz / sr
+        self.depth = max(1.0, sr * depth_ms / 1000)
+        self.base = self.depth + 2.0
+        size = 1
+        while size < int(2 * self.base) + PitchShift.MAX_CHUNK + 4:
+            size <<= 1
+        self.N, self.mask = size, size - 1
+        self.buf = np.zeros(size, F32)
+        self.t = 0
+        self.phase = 0.0
+
+    def process(self, x):
+        n = len(x)
+        if not n:
+            return x
+        if n > PitchShift.MAX_CHUNK:
+            return np.concatenate([self.process(x[i:i + PitchShift.MAX_CHUNK])
+                                   for i in range(0, n, PitchShift.MAX_CHUNK)])
+        idx = (self.t + np.arange(n)) & self.mask
+        self.buf[idx] = x
+        ph = self.phase + self.step * np.arange(n)
+        self.phase = float((self.phase + self.step * n) % (2 * math.pi))
+        pos = self.t + np.arange(n, dtype=np.float64) - (self.base + self.depth * np.sin(ph))
+        i0 = np.floor(pos)
+        frac = pos - i0
+        i0 = i0.astype(np.int64)
+        s0 = self.buf[i0 & self.mask]
+        s1 = self.buf[(i0 + 1) & self.mask]
+        self.t += n
+        return (s0 + (s1 - s0) * frac).astype(F32)
+
+
 # --------------------------------------------------------------------------
 # Character
 # --------------------------------------------------------------------------

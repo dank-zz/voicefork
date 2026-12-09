@@ -1,5 +1,8 @@
 """Training orchestration without a GPU: filelist/config writing and the subprocess runner."""
+import os
 import sys
+import threading
+import time
 
 import pytest
 
@@ -52,3 +55,53 @@ def test_cancel_stops_before_next_step(tmp_path):
     job.cancel()
     with pytest.raises(tr.Cancelled):
         job._run(sys.executable)
+
+
+def _alive(pid):
+    if os.path.isdir("/proc"):       # a killed process nobody has reaped yet shows up as a zombie: count it as dead
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+    try:
+        os.kill(pid, 0)
+        return True
+    except OSError:
+        return False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="process groups are POSIX; Windows uses taskkill /T")
+def test_cancel_kills_the_whole_process_tree(tmp_path):
+    """Training spawns workers of its own: cancelling must not leave them running (or holding the GPU)."""
+    pidfile = tmp_path / "child.pid"
+    script = tmp_path / "parent.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pidfile)!r}, 'w').write(str(child.pid))\n"
+        "print('started', flush=True)\n"
+        "time.sleep(60)\n")
+    job = tr.TrainJob("v", "Quick")
+    outcome = []
+
+    def run():
+        try:
+            job._run(str(script))
+        except Exception as e:  # noqa: BLE001
+            outcome.append(e)
+
+    t = threading.Thread(target=run)
+    t.start()
+    deadline = time.time() + 15
+    while time.time() < deadline and not (pidfile.exists() and pidfile.read_text()):
+        time.sleep(0.05)
+    child = int(pidfile.read_text())
+    assert _alive(child)
+    job.cancel()
+    t.join(15)
+    assert not t.is_alive() and isinstance(outcome[0], tr.Cancelled)
+    deadline = time.time() + 5
+    while time.time() < deadline and _alive(child):
+        time.sleep(0.05)
+    assert not _alive(child), "the grandchild survived cancel()"

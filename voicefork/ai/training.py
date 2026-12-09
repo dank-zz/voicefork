@@ -18,6 +18,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -161,7 +162,13 @@ class TrainJob:
             if sys.platform == "win32":  # training spawns child processes: kill the whole tree
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
             else:
-                p.kill()
+                if hasattr(os, "killpg"):   # POSIX: the job runs in its own process group (see _run)
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except OSError:
+                        p.kill()
+                else:                       # Windows has no process groups here
+                    p.kill()
 
     def _check(self):
         if self._cancelled:
@@ -186,7 +193,8 @@ class TrainJob:
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         self._proc = subprocess.Popen(cmd, cwd=self.ws, env=env, stdout=subprocess.PIPE,
                                       stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                      errors="replace", creationflags=flags)
+                                      errors="replace", creationflags=flags,
+                                      start_new_session=sys.platform != "win32")   # own process group: cancel() kills the tree
         tail = []
         for line in self._proc.stdout:
             line = line.rstrip()

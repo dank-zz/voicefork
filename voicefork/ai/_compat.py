@@ -20,7 +20,8 @@ def _hide(err: Exception) -> None:
         del sys.modules[name]
     sys.modules["torchvision"] = None  # find_spec() -> None, so transformers treats it as absent
     TORCHVISION_BROKEN = True
-    warnings.warn(f"ignoring unusable torchvision ({err}). Run fix_ai.bat to repair it.", stacklevel=3)
+    from ..hints import FIX_AI
+    warnings.warn(f"ignoring unusable torchvision ({err}). Run {FIX_AI} to repair it.", stacklevel=3)
 
 
 def hide_broken_torchvision() -> None:

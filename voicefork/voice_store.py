@@ -569,7 +569,8 @@ class VoiceStore(QDialog):
         if net.is_offline() and net.is_offline_error(msg):
             msg = net.MESSAGE
         if "No module named 'huggingface_hub'" in msg:
-            msg += "\n\nInstall it: .venv\\Scripts\\python -m pip install huggingface_hub"
+            from .hints import pip_install
+            msg += f"\n\nInstall it: {pip_install('huggingface_hub')}"
         self.status.setText("Failed.")
         QMessageBox.warning(self, "Get voices", msg)
 

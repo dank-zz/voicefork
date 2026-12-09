@@ -53,7 +53,8 @@ def cmd_run(args) -> None:
     print(f"Latency ~{eng.latency_ms:.0f} ms (+ effect delay), block {args.blocksize} @ {args.samplerate} Hz\n")
     cmd_presets(None)
     print("\nType a number/name to switch voice, 'm' = mute, Enter = status, 'q' = quit.")
-    print("In Discord/OBS select 'CABLE Output' as your microphone.\n")
+    mic = "Voicefork-Mic" if sys.platform.startswith("linux") else "CABLE Output"
+    print(f"In Discord/OBS select '{mic}' as your microphone.\n")
     try:
         while True:
             cmd = input(f"[{eng.preset}{' MUTED' if eng.muted else ''}]> ").strip().lower()
@@ -109,7 +110,7 @@ def main(argv=None) -> None:
 
     r = sub.add_parser("run", help="go live: mic -> effects -> virtual cable")
     r.add_argument("--input", help="mic device number or name (default: system mic)")
-    r.add_argument("--output", help="output device number or name (default: VB-CABLE)")
+    r.add_argument("--output", help="output device number or name (default: the virtual mic: VB-CABLE / BlackHole / Voicefork sink)")
     r.add_argument("--preset", default="clean", choices=list(PRESETS))
     r.add_argument("--samplerate", type=int, default=48000)
     r.add_argument("--blocksize", type=int, default=256, help="lower = less latency, more risk of crackle")
@@ -136,7 +137,21 @@ def main(argv=None) -> None:
         # Non-zero exit on failure so the launcher knows not to mark it done and retries.
         if not msg.startswith("Voicefork shortcut added"):
             sys.exit(1)
-    sub.add_parser("shortcut", help="add Voicefork to the desktop and Start menu (Windows)").set_defaults(func=cmd_shortcut)
+    sub.add_parser("shortcut", help="add Voicefork to the applications menu and desktop").set_defaults(func=cmd_shortcut)
+
+    def cmd_diagnose(_args):
+        from .diagnose import run
+        raise SystemExit(run())
+    sub.add_parser("diagnose", help="test the whole audio chain and print a report (for 'no sound' problems)"
+                   ).set_defaults(func=cmd_diagnose)
+
+    def cmd_linux_mic(_args):
+        from .devices import create_linux_virtual_mic
+        ok, msg = create_linux_virtual_mic()
+        print(msg)
+        raise SystemExit(0 if ok else 1)
+    sub.add_parser("linux-mic", help="Linux: create the Voicefork virtual microphone (same as the button in the app)"
+                   ).set_defaults(func=cmd_linux_mic)
 
     from .ai.cli import register as register_ai
     register_ai(sub)

@@ -99,7 +99,8 @@ class Previewer:
         from .rvc_lib.cuda_graph import graphs_disabled
         # no CUDA graph capture here: capturing while the live engine uses the GPU
         # from another thread is what PyTorch's allocator refuses
-        with self._lock, graphs_disabled():
+        from .rvc_lib.cuda_graph import gpu_exclusive
+        with self._lock, graphs_disabled(), gpu_exclusive():
             return self._convert(pth, clip, pitch)
 
     def _convert(self, pth: Path, clip: np.ndarray, pitch: float) -> tuple[np.ndarray, int]:
@@ -111,10 +112,12 @@ class Previewer:
 
         if assets.missing():
             assets.download()
+        from . import device as hw
         if self.shared is None:
-            dev = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-            self.shared = SharedModels(dev, dev.type == "cuda")
-        voice = RVCVoice(pth, self.shared, VoiceSettings(pitch=pitch, f0_method="rmvpe"))
+            dev, name = hw.pick()                # same choice as the live engine (VOICEFORK_DEVICE)
+            self.shared = SharedModels(dev, hw.default_half(dev, name))
+        f0 = hw.pitch_tracker(self.shared.device, "rmvpe")
+        voice = RVCVoice(pth, self.shared, VoiceSettings(pitch=pitch, f0_method=f0))
         eng = AIVoiceEngine(voice, 0, 0, StreamSettings(block_time=0.2, context_time=1.5, gate_db=-120))
         g = np.gcd(DEMO_SR, eng.sr)
         x = resample_poly(clip, eng.sr // g, DEMO_SR // g).astype(np.float32)

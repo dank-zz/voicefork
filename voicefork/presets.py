@@ -63,9 +63,63 @@ PRESETS: dict[str, tuple[str, PresetFactory]] = {
 }
 
 
+# User-made "Custom" presets, registered by the app as "custom:<name>" -> factory.
+CUSTOM: dict[str, PresetFactory] = {}
+CUSTOM_PREFIX = "custom:"
+
+
+def custom_effects(values: dict, sr: int) -> list:
+    """The effect list for a Custom preset's knobs: pitch (semitones), formant (-5..5, a tone tilt
+    for now), drive / reverb / bitcrush / wobble (0..1). Knobs at their neutral value add nothing."""
+    def val(key, default=0.0):
+        try:
+            return float(values.get(key, default))
+        except (TypeError, ValueError):
+            return default
+    out: list = []
+    pitch = val("pitch")
+    if abs(pitch) >= 0.5:
+        out.append(fx.PitchShift(sr, 2 ** (pitch / 12), window_ms=55 if pitch < 0 else 35))
+    formant = max(-5.0, min(5.0, val("formant")))
+    if abs(formant) >= 0.25:     # brighter/smaller (+) or darker/bigger (-) vocal tract, roughly
+        out.append(fx.Biquad(sr, "peak", 2500, q=0.7, gain_db=1.6 * formant))
+        out.append(fx.Biquad(sr, "peak", 250, q=0.7, gain_db=-1.2 * formant))
+    drive = max(0.0, min(1.0, val("drive")))
+    if drive > 0.01:
+        out.append(fx.Fried(sr, drive))
+    crush = max(0.0, min(1.0, val("bitcrush")))
+    if crush > 0.01:
+        out.append(fx.Bitcrush(sr, bits=max(3, int(round(12 - 8 * crush))), target_sr=16000 - 11000 * crush))
+    wobble = max(0.0, min(1.0, val("wobble")))
+    if wobble > 0.01:
+        out.append(fx.Vibrato(sr, rate_hz=4.0 + 3.0 * wobble, depth_ms=0.4 + 4.0 * wobble))
+    reverb = max(0.0, min(1.0, val("reverb")))
+    if reverb > 0.01:
+        out.append(fx.Reverb(sr, decay_s=0.6 + 2.0 * reverb, mix=0.4 * reverb))
+    return out
+
+
+def set_custom(name: str, values: dict) -> str:
+    """Register (or update) a Custom preset; returns the key to pass to build_chain/set_preset."""
+    key = CUSTOM_PREFIX + name
+    snapshot = dict(values)
+    CUSTOM[key] = lambda sr: custom_effects(snapshot, sr)
+    return key
+
+
+def describe(name: str) -> str:
+    if name in PRESETS:
+        return PRESETS[name][0]
+    return "Your custom preset" if name.startswith(CUSTOM_PREFIX) else ""
+
+
 def build_chain(name: str, sr: int, gate_db: float = -50.0, gain_db: float = 0.0,
                 fried: float = 0.0) -> fx.Chain:
-    if name not in PRESETS:
+    if name in CUSTOM:
+        factory = CUSTOM[name]
+    elif name in PRESETS:
+        factory = PRESETS[name][1]
+    else:
         raise KeyError(f"unknown preset {name!r}; choose from {', '.join(PRESETS)}")
     chain: list = []
     if gain_db:
@@ -74,6 +128,6 @@ def build_chain(name: str, sr: int, gate_db: float = -50.0, gain_db: float = 0.0
         chain.append(fx.NoiseGate(sr, threshold_db=gate_db))
     if fried and fried > 0:          # mic conditioning: shape the raw mic before the preset
         chain.append(fx.Fried(sr, fried))
-    chain += PRESETS[name][1](sr)
+    chain += factory(sr)
     chain.append(fx.Limiter(sr, ceiling_db=-1.0))
     return fx.Chain(chain)

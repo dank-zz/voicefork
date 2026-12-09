@@ -221,6 +221,6 @@ def register(sub) -> None:
     a.add_argument("--rms-mix", type=float, default=0.0, help="0 = keep your loudness dynamics")
     a.add_argument("--post", default=None, choices=list(PRESETS), help="effects preset applied after the AI voice, e.g. radio")
     a.add_argument("--input", help="mic device number or name")
-    a.add_argument("--output", help="output device number or name (default: VB-CABLE)")
+    a.add_argument("--output", help="output device number or name (default: the virtual mic: VB-CABLE / BlackHole / Voicefork sink)")
     a.add_argument("--device", default="auto", choices=["auto", "cuda", "cpu"])
     a.set_defaults(func=cmd_run)

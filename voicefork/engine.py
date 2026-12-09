@@ -14,13 +14,13 @@ import time
 import numpy as np
 import sounddevice as sd
 
-from .devices import wasapi_settings
+from .devices import IS_LINUX, output_route, wasapi_settings
 from .presets import build_chain
 
 
 class VoiceEngine:
     def __init__(self, input_device: int, output_device: int, samplerate: int = 48000,
-                 blocksize: int = 256, preset: str = "clean", gate_db: float = -50.0,
+                 blocksize: int = 512 if IS_LINUX else 256, preset: str = "clean", gate_db: float = -50.0,
                  gain_db: float = 0.0, fried: float = 0.0, mix: float = 1.0):
         self.input_device, self.output_device = input_device, output_device
         self.sr, self.blocksize = samplerate, blocksize
@@ -37,6 +37,7 @@ class VoiceEngine:
         self.peak_in = 0.0
         self.peak_out = 0.0
         self.xruns = 0
+        self.callbacks = 0          # how many audio blocks have arrived (0 = the stream isn't running)
         self.cpu_load = 0.0
         self._fade = np.linspace(0.0, 1.0, blocksize, dtype=np.float32)
         self.stream: sd.Stream | None = None
@@ -72,6 +73,7 @@ class VoiceEngine:
     # ---- audio thread ----------------------------------------------------
     def _callback(self, indata, outdata, frames, _time, status):
         t0 = time.perf_counter()
+        self.callbacks += 1
         if status:
             self.xruns += 1
         x = indata[:, 0].copy()
@@ -119,13 +121,14 @@ class VoiceEngine:
         extra = (wasapi_settings(self.input_device), wasapi_settings(self.output_device))
         if extra == (None, None):
             extra = None
-        self.stream = sd.Stream(
-            samplerate=self.sr, blocksize=self.blocksize,
-            device=(self.input_device, self.output_device),
-            channels=(1, out_ch), dtype="float32", latency="low",
-            callback=self._callback, extra_settings=extra,
-        )
-        self.stream.start()
+        with output_route():   # Linux: send this stream to the Voicefork sink; no-op elsewhere
+            self.stream = sd.Stream(
+                samplerate=self.sr, blocksize=self.blocksize,
+                device=(self.input_device, self.output_device),
+                channels=(1, out_ch), dtype="float32", latency="low",
+                callback=self._callback, extra_settings=extra,
+            )
+            self.stream.start()
 
     @property
     def latency_ms(self) -> float:

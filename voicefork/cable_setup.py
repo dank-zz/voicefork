@@ -12,8 +12,10 @@ from PySide6.QtCore import QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
-from . import linux_audio
-from .devices import has_virtual_cable, install_cable, rescan, setup_info
+import shutil
+
+from .devices import (IS_LINUX, create_linux_virtual_mic, install_cable, rescan, setup_info,
+                      virtual_mic_ready)
 
 
 class CableSetup(QDialog):
@@ -33,7 +35,7 @@ class CableSetup(QDialog):
         # (only when pactl is present). Everything else is manual.
         if sys.platform == "win32":
             self._backend = "win"
-        elif linux_audio.is_linux() and linux_audio.have_pactl():
+        elif IS_LINUX and shutil.which("pactl"):
             self._backend = "linux"
         else:
             self._backend = None
@@ -60,8 +62,8 @@ class CableSetup(QDialog):
             lay.addWidget(note)
         elif self._backend == "linux":
             note = QLabel("Click Create virtual mic and Voicefork sets up a PipeWire/PulseAudio "
-                          "mic called \"Voicefork\" - no download, no reboot. Then pick "
-                          "\"Monitor of Voicefork\" (or voicefork_sink) as the input in Discord/OBS.")
+                          "mic called \"Voicefork-Mic\" - no download, no reboot. Then pick "
+                          "\"Voicefork-Mic\" as the input in Discord/OBS.")
             note.setObjectName("muted")
             note.setWordWrap(True)
             lay.addWidget(note)
@@ -114,7 +116,7 @@ class CableSetup(QDialog):
         self.dl.setEnabled(False)
         self.result_label.setText("Starting...")
 
-        backend = install_cable if self._backend == "win" else linux_audio.create_sink
+        backend = install_cable if self._backend == "win" else _linux_backend
         task = Task(lambda: None, self)
         task.fn = lambda: backend(log=task.progress.emit)
         task.progress.connect(self.result_label.setText)
@@ -128,8 +130,8 @@ class CableSetup(QDialog):
     def _install_started(self, _ok) -> None:
         if self._instant:
             # Linux sink is live immediately - confirm it and fire found() via check().
-            self.result_label.setText("Virtual mic created. In Discord/OBS pick \"Monitor of "
-                                      "Voicefork\" (or voicefork_sink) as the input.")
+            self.result_label.setText(_ok if isinstance(_ok, str) else
+                                      "Virtual mic created. In Discord/OBS pick \"Voicefork-Mic\" as the input.")
             self.check()
         else:
             self.result_label.setText(
@@ -143,7 +145,7 @@ class CableSetup(QDialog):
         import sounddevice as sd
         try:
             rescan()
-            ok = has_virtual_cable(sd.query_devices())
+            ok = virtual_mic_ready(sd.query_devices())
         except Exception as e:  # noqa: BLE001
             self.result_label.setText(f"Couldn't list audio devices: {e}")
             return False
@@ -153,3 +155,12 @@ class CableSetup(QDialog):
         else:
             self.result_label.setText("Not found yet. If you just installed it, restart your PC first.")
         return ok
+
+
+def _linux_backend(log=lambda s: None) -> str:
+    """Create the PipeWire/PulseAudio virtual mic. Raises with a readable reason on failure."""
+    log("Creating the virtual mic ...")
+    ok, msg = create_linux_virtual_mic()
+    if not ok:
+        raise RuntimeError(msg)
+    return msg

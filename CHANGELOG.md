@@ -1,5 +1,43 @@
 # Changelog
 
+## v0.1.6
+
+**AMD and Intel graphics cards (experimental)**
+
+- **AI voices can now run on AMD Radeon and Intel Arc cards on Windows**, through Microsoft's DirectML. The launcher spots the card and installs the right version by itself. That includes older cards like the RX 580. The speed test checks it, and if it's too slow or doesn't work, Voicefork uses the processor instead. If you want to choose yourself, there's a new **Settings → Advanced → AI runs on** option (Auto / GPU / Processor).
+- On Linux, AMD RX 6000 and newer use ROCm (experimental).
+- Training your own voice still needs an NVIDIA GPU.
+- The speed test runs once more after this update (about 20 seconds), so it can find your GPU.
+
+**Linux**
+
+- **Voicefork runs on Linux** (PipeWire or PulseAudio: Ubuntu, Debian, Fedora, Arch …). Run `./start-voicefork.sh` to set it up. It also adds Voicefork to your applications menu.
+- **One-click virtual mic:** *Create virtual mic* makes "Voicefork-Mic" for Discord/OBS. No driver, no reboot.
+- Device lists show your sound server's real device names. Each stream is routed to the mic and output you picked.
+- Hotkeys work on X11, including mouse side buttons. On Wayland, the app explains the limitation.
+- `uninstall-voicefork.sh` to remove it cleanly.
+
+**Setup fixes (these caused most #help tickets)**
+
+- **Python 3.13 / 3.14 could never install AI voices.** The packages Voicefork needs have no ready-made build for them, so pip tried to compile numpy and failed ("metadata-generation-failed", Meson, UnicodeDecodeError). The launcher now only uses Python 3.10 - 3.12. It installs 3.12 next to your other versions when it can, and replaces an old environment that was made with 3.13.
+- **GTX 900 / 1000 series cards (GTX 1060, 1070, 1080, MX150 …) get a PyTorch build that supports them.** The default build no longer runs on them. If you're already set up, your next start fixes it.
+- **GTX 16 series:** fp16 is now off by default, which fixes silent or garbled AI voices. You can still turn it on under Advanced → GPU precision.
+- When a download fails, setup now **tells you what to do** (antivirus or SSL scanning, no internet, a full drive, the wrong Python) instead of only "Setup failed".
+
+**Crash fixes**
+
+- **Fixed a hard crash when going live** ("Error querying device", then the app closed). Windows can renumber audio devices while a voice is loading, for example when a headset or a GPU driver wakes up. Voicefork now waits until loading is done before it re-reads devices, and finds your mic and output again by name.
+- **Fixed the "captures_underway ... CUDACachingAllocator" crash** that could still happen in v0.1.5 when you loaded or previewed a voice while live. GPU speed-up captures and voice loading no longer overlap. CUDA graphs now default to off on cards with less than 6 GB VRAM. If a capture still fails, Voicefork turns the speed-up off and asks you to restart, so it doesn't crash every time.
+- **Mic set to the virtual cable:** if your microphone is set to "CABLE Output" or the Voicefork mic, you get a warning before going live. Otherwise you'd hear only silence or an echo.
+
+**Effects**
+
+- **Custom presets now change your voice.** Pitch, Formant, Drive, Reverb, Bitcrush and the new Wobble (vibrato) knobs apply live as you move them, and so do saved presets and their hotkeys. In v0.1.5 they were saved but didn't do anything. Formant is a tone tilt for now.
+
+**Other**
+
+- `python -m voicefork diagnose` tests the whole audio chain and writes a report you can post in #help.
+
 ## v0.1.5
 
 **Redesigned interface**

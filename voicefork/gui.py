@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
     QSlider, QTabWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
-from .presets import PRESETS
+from .presets import CUSTOM_PREFIX, PRESETS, set_custom
 
 # Flat, calm dark theme with one red accent (the mockup's #ff2a24). No glow, thin lines.
 GROUND, SIDE, SURFACE, RAISED, TILE = "#16141a", "#131117", "#1d1a22", "#201d26", "#1b1922"
@@ -525,7 +525,7 @@ class GridHost(QWidget):
 
 from .ai.hwcheck import MODES as QUALITY  # noqa: E402  name -> (block s, pitch tracker, context s)
 
-HW_CHECK_VERSION = "1"   # bump to make everyone re-run the speed check
+HW_CHECK_VERSION = "2"   # bump to make everyone re-run the speed check (2: AMD/Intel GPUs via DirectML)
 
 
 class Task(QThread):
@@ -555,7 +555,7 @@ TILE_DESC = {  # short enough for the tile grid
 }
 
 # Placeholder knobs for the Custom effect (name, slider lo, hi, default, scale, formatter).
-# TODO(Dank): wire these to real DSP. They are saved/restored but do not yet change the sound.
+# Each knob maps to real DSP in presets.custom_effects (formant is an EQ tilt for now).
 CUSTOM_KNOBS = [
     ("Pitch", -24, 24, 0, 1, lambda x: f"{x:+.0f} st"),
     ("Formant", -10, 10, 0, 2, lambda x: f"{x:+.1f}"),
@@ -762,6 +762,8 @@ class MainWindow(QMainWindow):
             self.status.setText(self.hk.error)
             self.keys_btn.setText("Hotkeys ⚠")       # visible, not just the status line
             self.keys_btn.setToolTip(self.hk.error)
+        elif self.hk.notice:
+            self.keys_btn.setToolTip(self.hk.notice)
         QTimer.singleShot(1500, self._check_updates)
         QTimer.singleShot(1800, self._maybe_first_run_setup)
 
@@ -1095,6 +1097,7 @@ class MainWindow(QMainWindow):
             self.fx_grid_items.append(b)
         for cp in self._load_custom_presets():
             nm = cp.get("name", "Custom")
+            set_custom(nm, cp)                         # so hotkeys/restarts can use it right away
             b = Tile(nm, "custom preset", glyph="fx")
             b.clicked.connect(lambda _=False, c=cp: self._select_custom(c))
             self.fx_group.addButton(b)
@@ -1193,7 +1196,12 @@ class MainWindow(QMainWindow):
             self.custom_knobs[key] = s
             cv.addLayout(box)
             cv.addSpacing(12)
-        # TODO(Dank): the Custom knobs are placeholders — persisted but not yet wired to DSP.
+        self._custom_timer = QTimer(self)
+        self._custom_timer.setSingleShot(True)
+        self._custom_timer.setInterval(150)          # rebuild the chain once the knob stops moving
+        self._custom_timer.timeout.connect(self._apply_custom)
+        for s in self.custom_knobs.values():
+            s.valueChanged.connect(lambda _v: self._custom_timer.start())
         btns = QHBoxLayout()
         save = QPushButton("Save preset")
         save.setObjectName("primary")
@@ -1235,11 +1243,20 @@ class MainWindow(QMainWindow):
         self._set_knobs({k: d for (_, _, _, d, _, _), k in zip(CUSTOM_KNOBS, CUSTOM_KEYS)})
 
     def _select_custom(self, cp: dict):
-        """Open a saved Custom preset in the editor. (Does not change live audio yet — see TODO.)"""
+        """Open a saved Custom preset in the editor and use it (live, too)."""
         self.custom_name.setText(cp.get("name", "Custom"))
         self._set_knobs(cp)
         self.fx_info.hide()
         self.fx_custom.show()
+        self._apply_custom()
+
+    def _apply_custom(self):
+        """Use the editor's current knobs as the effect (crossfaded in when live)."""
+        if self.fx_custom.isHidden() and not self.fx_preset.startswith(CUSTOM_PREFIX):
+            return
+        name = (self.custom_name.text() or "").strip() or "Custom"
+        values = {key: s.value() for key, s in self.custom_knobs.items()}
+        self._pick_fx(set_custom(name, values))
 
     def _save_custom(self):
         name = (self.custom_name.text() or "").strip() or "Custom"
@@ -1639,6 +1656,15 @@ class MainWindow(QMainWindow):
             lambda _b: (c.setValue("adv/cuda_graph", self.adv_graph.currentText()), self._adv_needs_restart()))
         form.addRow(field("CUDA graphs"), self.adv_graph)
 
+        self.adv_device = Segmented(["Auto", "GPU", "Processor"], c.value("adv/device", "Auto", type=str))
+        self.adv_device.setToolTip("Where AI voices run. Auto = NVIDIA GPU, else any other graphics card through\n"
+                                   "DirectML (AMD/Intel, experimental), else the processor (Laptop mode).\n"
+                                   "Changing it re-runs the speed test the next time you Go live.")
+        self.adv_device.group.buttonClicked.connect(lambda _b: self._adv_device_changed())
+        form.addRow(field("AI runs on"), self.adv_device)
+        if self.adv_device.currentText() != "Auto" and "VOICEFORK_DEVICE" not in os.environ:
+            os.environ["VOICEFORK_DEVICE"] = self._adv_device_pref()   # previews follow the choice too
+
         self.adv_threads, thr_row = labeled_slider(0, 32, int(c.value("adv/cpu_threads", 0)), 1,
                                                    lambda v: "auto" if v == 0 else f"{v:.0f}")
         self.adv_threads.setToolTip("CPU inference threads (CPU mode only). 0 = auto (one per physical core).")
@@ -1845,6 +1871,16 @@ class MainWindow(QMainWindow):
         dot.style().unpolish(dot)
         dot.style().polish(dot)
 
+    def _adv_device_pref(self) -> str:
+        """Advanced 'AI runs on' as a device.wanted() value."""
+        return {"GPU": "cuda", "Processor": "cpu"}.get(self.adv_device.currentText(), "auto")
+
+    def _adv_device_changed(self):
+        self.cfg.setValue("adv/device", self.adv_device.currentText())
+        os.environ["VOICEFORK_DEVICE"] = self._adv_device_pref()
+        self.cfg.setValue("hw/version", "")      # measure again on the new device (models move at next Go live)
+        self._adv_needs_restart()
+
     def _update_health(self):
         if not getattr(self, "hc_mic_val", None):
             return
@@ -1856,7 +1892,7 @@ class MainWindow(QMainWindow):
         self._set_dot(self.hc_cable_dot, cable_ok)
         gpu = self.cfg.value("hw/name", "") or (self.hw.text() if self.hw.text() not in ("", "cpu") else "")
         hwt = self.hw.text() or ""
-        is_gpu = self.cfg.value("hw/device", "") == "cuda" or "fp16" in hwt or "fp32" in hwt
+        is_gpu = self.cfg.value("hw/device", "") in ("cuda", "dml") or any(t in hwt for t in ("fp16", "fp32", "DirectML"))
         self.hc_gpu_val.setText(f"GPU · {gpu or 'not tested'}")
         self._set_dot(self.hc_gpu_dot, True if is_gpu else None)
 
@@ -1865,10 +1901,15 @@ class MainWindow(QMainWindow):
         try:
             import sounddevice as sd
 
-            from .devices import find_device, has_virtual_cable, is_virtual, preferred_hostapi
+            from .devices import (IS_LINUX, LINUX_OUT_LABEL, LINUX_SINK, find_device, is_virtual,
+                                  linux_device_lists, linux_pulse_device, linux_sink_exists,
+                                  preferred_hostapi, virtual_mic_ready)
         except Exception as e:  # noqa: BLE001
             self.status.setText(f"Audio unavailable: {e}")
             return
+        lin = linux_device_lists() if IS_LINUX else None
+        if lin is not None:
+            return self._fill_devices_linux(lin)
         for combo in (self.mic, self.out, self.phones):
             combo.blockSignals(True)
         pref = preferred_hostapi()
@@ -1879,6 +1920,13 @@ class MainWindow(QMainWindow):
             for i, d in enumerate(devs):
                 if d[key] > 0 and (pref is None or d["hostapi"] == pref):
                     combo.addItem(d["name"], i)
+            if kind == "output" and IS_LINUX and linux_sink_exists():
+                # PortAudio doesn't list PulseAudio/PipeWire sinks, so offer ours as its own entry:
+                # it plays through ALSA's "pulse" device, routed into the Voicefork sink when live.
+                pulse = linux_pulse_device()
+                if pulse is not None:
+                    combo.insertItem(0, LINUX_OUT_LABEL, pulse)
+                    combo.setItemData(0, LINUX_SINK, Qt.UserRole + 1)
             saved = self._wanted.get(kind) or self.cfg.value(kind)
             pos = combo.findText(saved) if saved else -1
             if pos < 0:
@@ -1902,7 +1950,43 @@ class MainWindow(QMainWindow):
             self.phones.setCurrentIndex(pos)
         for combo in (self.mic, self.out, self.phones):
             combo.blockSignals(False)
-        self.setup_btn.setVisible(not has_virtual_cable(devs))
+        self.setup_btn.setVisible(not virtual_mic_ready(devs))
+        self._update_health()
+
+    def _fill_devices_linux(self, lin: dict) -> None:
+        """Linux: offer the sound server's own devices ("Built-in Audio Analog Stereo") instead of
+        PortAudio's ALSA names. Every entry plays/records through ALSA's "pulse" device; which
+        microphone/output it really is gets passed on through PULSE_SOURCE / PULSE_SINK (devices.py)."""
+        import sounddevice as sd
+
+        from .devices import (LINUX_DEFAULT_MIC, LINUX_DEFAULT_OUT, LINUX_OUT_LABEL, LINUX_SINK,
+                              linux_sink_exists, virtual_mic_ready)
+        pulse = lin["pulse"]
+        sink_role, source_role = Qt.UserRole + 1, Qt.UserRole + 2
+        for combo in (self.mic, self.out, self.phones):
+            combo.blockSignals(True)
+            combo.clear()
+
+        def add(combo, label, role=None, value=None):
+            combo.addItem(label, pulse)
+            if role is not None:
+                combo.setItemData(combo.count() - 1, value, role)
+        add(self.mic, LINUX_DEFAULT_MIC)
+        for name, desc in lin["sources"]:
+            add(self.mic, desc, source_role, name)
+        if linux_sink_exists():
+            add(self.out, LINUX_OUT_LABEL, sink_role, LINUX_SINK)
+        add(self.out, LINUX_DEFAULT_OUT)
+        add(self.phones, LINUX_DEFAULT_OUT)
+        for name, desc in lin["sinks"]:
+            add(self.out, desc, sink_role, name)
+            add(self.phones, desc, sink_role, name)
+        for combo, role in ((self.mic, "input"), (self.out, "output"), (self.phones, "phones")):
+            saved = self._wanted.get(role) or self.cfg.value(role)
+            pos = combo.findText(saved) if saved else -1
+            combo.setCurrentIndex(max(pos, 0))
+            combo.blockSignals(False)
+        self.setup_btn.setVisible(not virtual_mic_ready(sd.query_devices()))
         self._update_health()
 
     def _output_is_virtual(self) -> bool:
@@ -1925,8 +2009,8 @@ class MainWindow(QMainWindow):
             # meanwhile, go ahead instead of blocking and re-prompting.
             try:
                 import sounddevice as sd
-                from .devices import has_virtual_cable
-                return has_virtual_cable(sd.query_devices())
+                from .devices import virtual_mic_ready
+                return virtual_mic_ready(sd.query_devices())
             except Exception:  # noqa: BLE001
                 return False
         return chose
@@ -1937,8 +2021,8 @@ class MainWindow(QMainWindow):
             return
         try:
             import sounddevice as sd
-            from .devices import has_virtual_cable
-            if has_virtual_cable(sd.query_devices()):
+            from .devices import virtual_mic_ready
+            if virtual_mic_ready(sd.query_devices()):
                 return
         except Exception:  # noqa: BLE001 - if we can't tell, don't nag
             return
@@ -1980,6 +2064,11 @@ class MainWindow(QMainWindow):
             self.pending_rescan = True
             if user:
                 self.status.setText("Press Stop first: devices update when you're not live")
+            return
+        if self._task_running():
+            # a voice is loading in another thread and is about to open these devices: re-reading
+            # the list now would renumber them under it (and can crash PortAudio). Try again later.
+            self.dev_timer.start()
             return
         self.pending_rescan = False
         try:
@@ -2091,6 +2180,8 @@ class MainWindow(QMainWindow):
         self.dl_row.show()
 
     def _set_live(self, live: bool):
+        if live:
+            self._live_t0, self._heard = time.monotonic(), 0.0
         self.start.setEnabled(True)
         self.start.setText("Stop" if live else "Go live")
         self._restyle(self.start, "live", "true" if live else "false")
@@ -2109,10 +2200,31 @@ class MainWindow(QMainWindow):
             if not self._open_cable_setup(going_live=True):
                 return
             self.cable_skip = not self._output_is_virtual()   # "Go live anyway": don't ask again
+        if not self._mic_ok():
+            return
         if self.audio_tab == 0:
             self._start_fx()
         else:
             self._start_ai()
+
+    def _mic_ok(self) -> bool:
+        """The microphone must be a real mic. Picking the virtual cable (Voicefork's own output) as
+        the mic gives silence or a feedback loop, and it's an easy mix-up in Discord-style setups."""
+        from .devices import is_virtual
+        name = self.mic.currentText() if self.mic.count() else ""
+        if not name or not (is_virtual(name) or "Voicefork-Mic" in name or "Monitor of Voicefork" in name):
+            return True
+        ans = QMessageBox.question(
+            self, "Voicefork",
+            f"Your microphone is set to \u201c{name}\u201d.\n\n"
+            "That's the virtual mic Voicefork plays INTO, not a real microphone, so you'd hear "
+            "silence or an echo loop. Pick your real microphone (headset, USB mic, Realtek ...) "
+            "under Settings > Mic.\n\nOpen Settings now?",
+            QMessageBox.Yes | QMessageBox.Ignore)
+        if ans == QMessageBox.Yes:
+            self._select_section("set")
+            return False
+        return True                              # Ignore: they know what they're doing
 
     def _stop(self):
         self._detach_monitor()
@@ -2129,6 +2241,11 @@ class MainWindow(QMainWindow):
         self.hw.setText("")
 
     def _devices(self):
+        from .devices import set_input_source, set_output_sink
+        # Linux: the entries carry the sink / source to route to (None = system default; always None elsewhere)
+        set_output_sink(self.out.currentData(Qt.UserRole + 1))
+        set_input_source(self.mic.currentData(Qt.UserRole + 2))
+        self._dev_names = (self.mic.currentText(), self.out.currentText())   # to re-find them if renumbered
         return self.mic.currentData(), self.out.currentData()
 
     def _start_fx(self):
@@ -2137,6 +2254,8 @@ class MainWindow(QMainWindow):
         if inp is None or out is None:
             return self._error("Pick a microphone and an output in Settings.")
         try:
+            from .devices import resolve
+            inp, out = resolve(inp, self._dev_names[0]), resolve(out, self._dev_names[1])
             eng = VoiceEngine(inp, out, preset=self.fx_preset, gate_db=self._gate_db(),
                               fried=self._fried_amount(), mix=self._mix_amount())
             eng.start()
@@ -2157,6 +2276,7 @@ class MainWindow(QMainWindow):
         if not name:
             return self._error("Get a voice first (Get voices), then the speed test can run with it.")
         state = {"step": "starting", "skipped": False}
+        pref = self._adv_device_pref()           # read on the UI thread
 
         def work():
             import sys
@@ -2166,7 +2286,7 @@ class MainWindow(QMainWindow):
             def progress(s):
                 print(f"[speed test] {s}", file=sys.stderr, flush=True)   # ends up in crash-log.txt
                 task.progress.emit(s)
-            return hwcheck.check(name, progress)
+            return hwcheck.check(name, progress, pref=pref)
 
         def on_progress(s):
             state["step"] = s
@@ -2190,8 +2310,8 @@ class MainWindow(QMainWindow):
             self._orphans.append(task)   # let it finish in the background; don't block Go live
             self.task = None
             try:
-                import torch
-                gpu = torch.cuda.is_available()
+                from .ai import device as hwdev
+                gpu = hwdev.kind_of(hwdev.pick(pref)[0]) != "cpu"
             except Exception:  # noqa: BLE001
                 gpu = False
             self.cfg.setValue("hw/version", HW_CHECK_VERSION)
@@ -2216,7 +2336,7 @@ class MainWindow(QMainWindow):
             c.setValue("hw/device", r.device)
             c.setValue("hw/name", r.device_name)
             self.quality.setCurrentText(r.mode)
-            where = "GPU" if r.device == "cuda" else "processor (no NVIDIA GPU found)"
+            where = {"cuda": "GPU", "dml": "graphics card (DirectML)"}.get(r.device, "processor")
             loads = "   ".join(f"{m.lower()} {v * 100:.0f}%" for m, v in r.measured.items())
             self.status.setText(f"speed test: {loads}")
             self._set_live(False)
@@ -2227,13 +2347,20 @@ class MainWindow(QMainWindow):
                     f"This PC is too slow for AI voices in real time on its {where}: even {r.mode} mode "
                     f"needs {r.load * 100:.0f}% of the time it has, so the voice would crackle.\n\n"
                     "Effects work fine on any PC. You can still try AI voices, with more delay.")
+            elif r.device == "dml":
+                QMessageBox.information(
+                    self, "Voicefork",
+                    f"AI voices run on your {r.device_name} through DirectML in {r.mode} mode.\n\n"
+                    "GPU support for AMD and Intel cards is new and experimental. If a voice sounds "
+                    "wrong or crashes, set Settings > Advanced > AI runs on > Processor and tell us in "
+                    "Discord #help which card you have.")
             elif r.device != "cuda":
                 QMessageBox.information(
                     self, "Voicefork",
-                    f"No NVIDIA GPU found, so AI voices run on the processor in {r.mode} mode. "
+                    f"No usable GPU found, so AI voices run on the processor in {r.mode} mode. "
                     "Expect roughly half a second of delay.")
             # no usable GPU and we weren't explicitly going live: default to the Effects section
-            if r.device != "cuda" and not then_start:
+            if r.device == "cpu" and not then_start:
                 self._select_section("fx")
             if then_start and r.ok:
                 self._start_ai()
@@ -2266,7 +2393,14 @@ class MainWindow(QMainWindow):
         clean_in = self.adv_clean.isChecked() and self.adv_clean.isEnabled()
         pfx = self._postfx_settings()
         graph_off = (self.adv_graph.currentText() == "Off")
-        self._torch_prefs = (self.adv_fp16.currentText(), int(self.adv_threads.value()))
+        names = self._dev_names
+        tested = self.cfg.value("hw/device", "", type=str)   # where the speed test ran (it fell back if needed)
+        self._torch_prefs = (self.adv_fp16.currentText(), int(self.adv_threads.value()),
+                             tested or self._adv_device_pref())
+        os.environ["VOICEFORK_DEVICE"] = self._torch_prefs[2]   # previews use the same device
+        if self.shared is not None and getattr(self, "_shared_where", None) != self._torch_prefs[2]:
+            self.shared = None                   # device choice changed: load the models there instead
+            self.voice_cache.clear()
 
         def work():
             from .ai import assets
@@ -2274,17 +2408,19 @@ class MainWindow(QMainWindow):
                 task = self.task
                 assets.download(progress=lambda d, t: task.progressb.emit(d, t))  # first run: HuBERT + RMVPE
             # CUDA-graph choice must be set before the engine configures graphs.
-            if graph_off:
-                os.environ["RVC_CUDA_GRAPH"] = "0"
-            else:
-                os.environ.pop("RVC_CUDA_GRAPH", None)  # let it auto-probe support
             from .ai.engine import AIVoiceEngine, StreamSettings
             voice = self._load_voice(name, f0, params)
+            from .ai import device as hwdev
+            if graph_off or not hwdev.graphs_ok_by_default(self.shared.device):
+                os.environ["RVC_CUDA_GRAPH"] = "0"      # Off, or Auto on a small/non-NVIDIA card
+            else:
+                os.environ.pop("RVC_CUDA_GRAPH", None)  # let it auto-probe support
             st = StreamSettings(block_time=block, crossfade_time=crossfade, context_time=context,
                                 gate_db=gate_db, post_preset=post, drop_enabled=drop_en,
                                 drop_threshold=drop_thr, chunk_rate_cap=chunk_cap,
                                 clean_input=clean_in, postfx=pfx)
-            eng = AIVoiceEngine(voice, inp, out, st)
+            from .devices import resolve
+            eng = AIVoiceEngine(voice, resolve(inp, names[0]), resolve(out, names[1]), st)
             eng.start()  # includes CUDA warm-up
             return eng
 
@@ -2294,13 +2430,9 @@ class MainWindow(QMainWindow):
     def _ai_started(self, eng):
         self.engine, self.mode = eng, "ai"
         try:
-            import torch
+            from .ai import device as hwdev
             dev = self.shared.device
-            if dev.type == "cuda":
-                tag = "fp16" if self.shared.is_half else "fp32"
-                self.hw.setText(f"{torch.cuda.get_device_name(dev).replace('NVIDIA GeForce ', '')} · {tag}")
-            else:
-                self.hw.setText("cpu")
+            self.hw.setText(hwdev.label(dev, getattr(self, "_device_name", ""), self.shared.is_half))
         except Exception:  # noqa: BLE001
             self.hw.setText("")
         eng.bypass = self.bypass.isChecked()
@@ -2320,26 +2452,31 @@ class MainWindow(QMainWindow):
 
         from .ai import assets
         from .ai.rvc import RVCVoice, SharedModels, VoiceSettings
+        from .ai import device as hwdev
         if self.shared is None:
-            fp16_pref, threads = getattr(self, "_torch_prefs", ("Auto", 0))
-            dev = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+            fp16_pref, threads, where = getattr(self, "_torch_prefs", ("Auto", 0, "auto"))
+            dev, self._device_name = hwdev.pick(where)
+            self._shared_where = where
             if dev.type == "cuda":
                 torch.backends.cudnn.benchmark = True
             if threads > 0:                     # Advanced: explicit CPU thread count
                 torch.set_num_threads(int(threads))
-            elif dev.type != "cuda":            # laptop mode: one thread per physical core is fastest
+            elif dev.type == "cpu":             # laptop mode: one thread per physical core is fastest
                 torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))
-            # fp16 only means anything on CUDA. Auto/On -> half on GPU; Off -> full precision.
-            is_half = dev.type == "cuda" and fp16_pref != "Off"
+            # fp16 only on CUDA; Auto skips cards where it's slow or garbles voices (GTX 16, GTX 10).
+            is_half = hwdev.use_half(dev, fp16_pref, self._device_name)
             self.shared = SharedModels(dev, is_half)
             self.voice_settings = VoiceSettings()
         vs = self.voice_settings
+        f0 = hwdev.pitch_tracker(self.shared.device, f0)
         vs.f0_method = f0
         vs.pitch, vs.formant, vs.index_rate = params
-        self.shared.load_rmvpe() if f0 == "rmvpe" else self.shared.load_fcpe()
-        if name not in self.voice_cache:
-            pth, idx = assets.find_voice(name)
-            self.voice_cache[name] = RVCVoice(pth, self.shared, vs, idx)
+        from .ai.rvc_lib.cuda_graph import gpu_exclusive
+        with gpu_exclusive():                    # no graph capture while we allocate (voice switch while live)
+            self.shared.load_rmvpe() if f0 == "rmvpe" else self.shared.load_fcpe()
+            if name not in self.voice_cache:
+                pth, idx = assets.find_voice(name)
+                self.voice_cache[name] = RVCVoice(pth, self.shared, vs, idx)
         return self.voice_cache[name]
 
     def _run(self, fn, on_done, on_progress=None):
@@ -2372,12 +2509,23 @@ class MainWindow(QMainWindow):
         if net.is_offline() and net.is_offline_error(msg):
             return self._error("This needs to download something first.\n\n" + net.MESSAGE)
         outside_venv = sys.prefix == getattr(sys, "base_prefix", sys.prefix)
+        from .hints import LAUNCHER
         if "WinError 193" in msg or ("torch" in msg and outside_venv):
             msg = ("Voicefork was started with your computer's main Python, which has a broken PyTorch.\n\n"
-                   "Close this and start it with \"Start Voicefork.bat\" instead "
+                   f"Close this and start it with \"{LAUNCHER}\" instead "
                    "(it uses its own clean copy).\n\nDetails: " + msg)
+        elif "captures_underway" in msg or "CUDACachingAllocator" in msg:
+            # a CUDA-graph capture broke the GPU context: graphs off for good, and a fresh start
+            self.cfg.setValue("adv/cuda_graph", "Off")
+            try:
+                self.adv_graph.setCurrentText("Off")
+            except Exception:  # noqa: BLE001
+                pass
+            msg = ("The GPU speed-up (CUDA graphs) failed on this PC, so Voicefork has turned it off.\n\n"
+                   "Close Voicefork and open it again, then Go live. Voices run a little slower "
+                   "without it, but they won't crash.\n\nDetails: " + msg)
         elif "No module named" in msg:
-            msg += "\n\nAI voices need the extra packages: run \"Start Voicefork.bat\" once to install them."
+            msg += f"\n\nAI voices need the extra packages: run \"{LAUNCHER}\" once to install them."
         self._error(msg)
 
     def _error(self, msg):
@@ -2461,11 +2609,13 @@ class MainWindow(QMainWindow):
         dev = self.phones.currentData()
         if not (self.engine and self.mon_on.isChecked() and dev is not None):
             return
+        from .devices import stream_route
         from .monitor import Monitor
         eng = self.engine
         block = getattr(eng, "block_frame", None) or eng.blocksize
         try:
-            self.mon = Monitor(dev, eng.sr, block).start()
+            with stream_route(sink=self.phones.currentData(Qt.UserRole + 1)):
+                self.mon = Monitor(dev, eng.sr, block).start()
             eng.monitor = self.mon
         except Exception as e:  # noqa: BLE001
             self.mon = None
@@ -2504,7 +2654,9 @@ class MainWindow(QMainWindow):
                 targets.append(self.sb_mix)
             if not (self.engine is not None and self.mon is not None):   # monitor isn't already playing it to you
                 if self.sb_local is None:
-                    self.sb_local = LocalPlayer(self.phones.currentData())
+                    from .devices import stream_route
+                    with stream_route(sink=self.phones.currentData(Qt.UserRole + 1)):
+                        self.sb_local = LocalPlayer(self.phones.currentData())
                     self.sb_local.mixer.volume = self.sb_tab.vol.value() / 100
                 targets.append(self.sb_local.mixer)
             for m in targets:
@@ -2570,7 +2722,7 @@ class MainWindow(QMainWindow):
                 self._pick_fx(name)
             self._show_fx_preset(name)
         elif kind == "preset" and name in getattr(self, "custom_buttons", {}):
-            # saved Custom preset: select its tile + open the editor. TODO(Dank): apply its DSP live.
+            # saved Custom preset: select its tile, open the editor and apply it
             self.custom_buttons[name].setChecked(True)
             if self.tabs.currentIndex() != self.SECTIONS["fx"]:
                 self.tabs.setCurrentIndex(self.SECTIONS["fx"])
@@ -2585,6 +2737,19 @@ class MainWindow(QMainWindow):
                 self.tabs.setCurrentIndex(self.SECTIONS["ai"])  # restarts with this voice if live
             else:
                 self._select_voice(name)  # live: switches voice
+
+    def _audio_warning(self, eng) -> str:
+        """Why nothing is happening, in plain words, once the stream has had time to start."""
+        age = time.monotonic() - getattr(self, "_live_t0", time.monotonic())
+        self._heard = max(getattr(self, "_heard", 0.0), getattr(eng, "peak_in", 0.0))
+        if age > 2.5 and getattr(eng, "callbacks", 1) == 0:
+            return ("No audio is flowing: the stream opened, but the sound system isn't delivering anything. "
+                    "Run  python -m voicefork diagnose  and send the result.")
+        if age > 6 and self._heard < 0.001 and not getattr(eng, "muted", False) and not self._ptt_gated():
+            return (f"No sound from the microphone \u201c{self.mic.currentText()}\u201d. "
+                    "It may be muted or the wrong one: check Audio in your system settings, "
+                    "or pick another microphone under the routing row.")
+        return ""
 
     def _tick(self):
         playing = set()
@@ -2612,9 +2777,15 @@ class MainWindow(QMainWindow):
         self.pill.setText("HOLD TO TALK" if state == "off" else f"ON AIR  {eng.latency_ms:.0f} ms")
         if self.pill.property("state") != state:
             self._restyle(self.pill, "state", state)
-        if self.mode == "fx":
+        warning = self._audio_warning(eng)
+        if warning:
+            self.status.setText("\u26a0 " + warning)
+            self.status.setToolTip(warning)
+        elif self.mode == "fx":
+            self.status.setToolTip("")
             self.status.setText(f"{eng.preset}   cpu {eng.cpu_load * 100:.1f}%   dropouts {eng.xruns}")
         else:
+            self.status.setToolTip("")
             warn = "   near limit: try Fast mode" if eng.load > 0.8 else ""
             drops = getattr(eng, "drops", 0)
             dtxt = f"   dropped {drops}" if drops else ""
@@ -2681,7 +2852,14 @@ def main():
             pass
     os.environ.setdefault("QT_ENABLE_HIGHDPI_SCALING", "1")
     app = QApplication(sys.argv)
-    app.setFont(QFont("Segoe UI Variable Text", 10) if sys.platform == "win32" else QFont("Segoe UI", 10))
+    if sys.platform == "win32":
+        app.setFont(QFont("Segoe UI Variable Text", 10))
+    elif sys.platform.startswith("linux"):
+        font = app.font()          # the desktop's own UI font ("Segoe UI" isn't installed on Linux)
+        font.setPointSize(10)
+        app.setFont(font)
+    else:
+        app.setFont(QFont("Segoe UI", 10))
     app.setStyleSheet(STYLE)
     app.setWindowIcon(app_icon())
     w = MainWindow()

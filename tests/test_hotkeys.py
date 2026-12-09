@@ -12,7 +12,7 @@ def test_normalize_orders_modifiers():
 
 
 def test_pretty():
-    assert pretty("ctrl+shift+f1") == "CTRL + SHIFT + F1"
+    assert pretty("ctrl+shift+f1") == "Ctrl + Shift + F1"
     assert pretty("mouse4") == "Mouse 4"
     assert pretty("") == "—"
 

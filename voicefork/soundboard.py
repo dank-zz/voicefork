@@ -84,7 +84,8 @@ def import_file(src: Path) -> Clip:
         data, sr = sf.read(str(src), dtype="float32", always_2d=True)
     except ImportError:
         if src.suffix.lower() != ".wav":
-            raise RuntimeError("MP3/OGG/FLAC need the soundfile package:  .venv\\Scripts\\python -m pip install soundfile")
+            from .hints import pip_install
+            raise RuntimeError(f"MP3/OGG/FLAC need the soundfile package:  {pip_install('soundfile')}")
         from scipy.io import wavfile
         sr, data = wavfile.read(src)
         if data.dtype.kind in "iu":

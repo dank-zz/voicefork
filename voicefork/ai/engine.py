@@ -24,7 +24,7 @@ import torchaudio.transforms as tat
 from .. import effects as fx
 from .. import postfx as postfx_mod
 from .. import clean_input as clean_input_mod
-from ..devices import wasapi_settings
+from ..devices import output_route, wasapi_settings
 from ..presets import build_chain
 from .rvc import RVCVoice
 from .rvc_lib.cuda_graph import configure_cuda_graph, run_cuda_graph
@@ -63,6 +63,7 @@ class AIVoiceEngine:
         self.infer_ms = 0.0
         self.load = 0.0
         self.xruns = 0
+        self.callbacks = 0          # audio blocks received so far (0 = the stream isn't running)
         self.drops = 0           # blocks skipped by the buffer-drop rule (smoothness)
         self.peak_out = 0.0
         self.peak_in = 0.0
@@ -264,6 +265,7 @@ class AIVoiceEngine:
 
     def _callback(self, indata, outdata, frames, _t, status):
         t0 = time.perf_counter()
+        self.callbacks += 1
         if status:
             self.xruns += 1
         # Buffer-drop rule: if PortAudio reports an input overflow (we're behind)
@@ -287,13 +289,14 @@ class AIVoiceEngine:
         self.prewarm()
         out_ch = min(2, sd.query_devices(self.output_device)["max_output_channels"])
         extra = (wasapi_settings(self.input_device), wasapi_settings(self.output_device))
-        self.stream = sd.Stream(
-            samplerate=self.sr, blocksize=self.block_frame,
-            device=(self.input_device, self.output_device), channels=(1, out_ch),
-            dtype="float32", latency="low", callback=self._callback,
-            extra_settings=None if extra == (None, None) else extra,
-        )
-        self.stream.start()
+        with output_route():   # Linux: send this stream to the Voicefork sink; no-op elsewhere
+            self.stream = sd.Stream(
+                samplerate=self.sr, blocksize=self.block_frame,
+                device=(self.input_device, self.output_device), channels=(1, out_ch),
+                dtype="float32", latency="low", callback=self._callback,
+                extra_settings=None if extra == (None, None) else extra,
+            )
+            self.stream.start()
 
     @property
     def latency_ms(self) -> float:

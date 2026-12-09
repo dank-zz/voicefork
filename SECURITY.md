@@ -16,9 +16,13 @@ Voicefork never uploads your audio, recordings, keystrokes or files. It only dow
 | Training base models | huggingface.co/lj1995/VoiceConversionWebUI | First *Make my voice* run | `voicefork/ai/training.py` |
 | "Is there a new version?" | api.github.com (this repo's latest release) | At most once a day; off with Offline mode or `VOICEFORK_NO_UPDATE_CHECK=1` | `voicefork/updates.py` |
 | VB-CABLE driver pack | download.vb-audio.com | One-time, only when you click *Install* on the virtual-mic setup | `voicefork/devices.py` |
-| Python packages | pypi.org, download.pytorch.org | Setup, by `Start Voicefork.bat` | `Start Voicefork.bat` |
+| Python packages (incl. Microsoft's `torch-directml` on AMD/Intel GPUs) | pypi.org, download.pytorch.org | Setup, by `Start Voicefork.bat` / `start-voicefork.sh` | `voicefork/_install.py` |
 
 There is no account, no analytics and no telemetry of our own.
+
+To choose the right PyTorch download, setup reads your graphics card's name locally (`nvidia-smi`, or
+Windows' `Get-CimInstance Win32_VideoController` / Linux's `lspci`). Nothing about it is sent anywhere.
+On Linux, *Create virtual mic* runs `pactl` to add a PipeWire/PulseAudio null sink; nothing is downloaded.
 
 When you click **Install** on the virtual-mic setup, Voicefork downloads VB-Audio's official VB-CABLE pack from `download.vb-audio.com` and runs their signed installer with admin rights (one Windows driver prompt, then a reboot). It is never bundled or re-hosted. Code: `voicefork/devices.py`.
 

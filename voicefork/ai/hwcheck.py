@@ -26,7 +26,7 @@ CPU_ORDER = (("Laptop", 0.85), ("Fast", 0.7))
 
 @dataclass
 class Result:
-    device: str            # "cuda" or "cpu"
+    device: str            # "cuda", "dml" (DirectML: AMD/Intel GPUs) or "cpu"
     device_name: str
     mode: str              # recommended Mode
     load: float            # its measured load (block time / block length)
@@ -34,20 +34,22 @@ class Result:
     measured: dict         # mode -> load
 
 
-def _device():
-    import torch
-    if torch.cuda.is_available():
-        return torch.device("cuda:0"), torch.cuda.get_device_name(0)
-    import platform
-    torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))  # physical cores, roughly
-    return torch.device("cpu"), platform.processor() or "CPU"
+def _device(pref: str | None = None):
+    from . import device as hw
+    dev, name = hw.pick(pref)
+    if hw.kind_of(dev) == "cpu":
+        import torch
+        torch.set_num_threads(max(1, (os.cpu_count() or 2) // 2))  # physical cores, roughly
+    return dev, name
 
 
 def measure_mode(pth, shared, mode: str, blocks: int = 8, progress=lambda s: None) -> float:
     from .engine import AIVoiceEngine, StreamSettings
     from .rvc import RVCVoice, VoiceSettings
     from .rvc_lib.cuda_graph import graphs_disabled
+    from . import device as hw
     block, f0, context = MODES[mode]
+    f0 = hw.pitch_tracker(shared.device, f0)
     progress(f"{mode}: loading the {f0} pitch tracker …")
     shared.load_rmvpe() if f0 == "rmvpe" else shared.load_fcpe()
     progress(f"{mode}: loading the voice …")
@@ -62,32 +64,46 @@ def measure_mode(pth, shared, mode: str, blocks: int = 8, progress=lambda s: Non
             progress(f"{mode}: block {i + 1}/{blocks + 2}")
             t0 = time.perf_counter()
             eng._process(sig, out)
-            if shared.device.type == "cuda":
-                import torch
-                torch.cuda.synchronize()
+            hw.sync(shared.device)
             if i >= 2:  # first blocks warm up kernels/caches
                 times.append(time.perf_counter() - t0)
     return float(np.median(times)) / block
 
 
-def check(voice_name: str, progress=lambda s: None) -> Result:
+def check(voice_name: str, progress=lambda s: None, pref: str | None = None) -> Result:
     from . import assets
+    from . import device as hw
     from .rvc import SharedModels
     if assets.missing():
         progress("Downloading the AI base models (once, ~550 MB) …")
         assets.download()
     progress("Starting PyTorch …")
-    dev, name = _device()
-    progress(f"Loading the speech model on {name} …")
-    shared = SharedModels(dev, dev.type == "cuda")
+    dev, name = _device(pref)
     pth = assets.find_voice(voice_name)[0]
 
-    def measure(mode):
-        progress(f"Testing {mode} mode on {name} …")
-        return measure_mode(pth, shared, mode, progress=progress)
+    def run_on(dev, name):
+        progress(f"Loading the speech model on {name} …")
+        shared = SharedModels(dev, hw.default_half(dev, name))
 
-    mode, load, ok, measured = pick(GPU_ORDER if dev.type == "cuda" else CPU_ORDER, measure)
-    return Result(dev.type, name, mode, load, ok, measured)
+        def measure(mode):
+            progress(f"Testing {mode} mode on {name} …")
+            return measure_mode(pth, shared, mode, progress=progress)
+
+        order = CPU_ORDER if hw.kind_of(dev) == "cpu" else GPU_ORDER
+        return pick(order, measure)
+
+    if hw.kind_of(dev) == "dml":
+        # DirectML is experimental: if it errors or is slower than it should be, use the processor
+        try:
+            mode, load, ok, measured = run_on(dev, name)
+            if ok:
+                return Result("dml", name, mode, load, ok, measured)
+            progress(f"{name} is too slow through DirectML; trying the processor …")
+        except Exception as e:  # noqa: BLE001
+            progress(f"DirectML didn't work ({type(e).__name__}); using the processor …")
+        dev, name = _device("cpu")
+    mode, load, ok, measured = run_on(dev, name)
+    return Result(hw.kind_of(dev), name, mode, load, ok, measured)
 
 
 def pick(order, measure) -> tuple[str, float, bool, dict]:
