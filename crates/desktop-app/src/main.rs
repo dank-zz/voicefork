@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 use voicefork_audio_devices::{list_devices, AudioDeviceInfo};
 use voicefork_audio_engine::{
-    start_default_passthrough, AudioConfig, AudioControl, AudioEffects, AudioPreset,
+    start_passthrough, AudioConfig, AudioControl, AudioEffects, AudioPreset,
     PassthroughSession,
 };
 
@@ -52,7 +52,11 @@ fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
 }
 
 #[tauri::command]
-fn start_audio(state: State<'_, AppState>) -> Result<AudioConfig, String> {
+fn start_audio(
+    input_device: Option<String>,
+    output_device: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<AudioConfig, String> {
     let mut audio = state
         .audio
         .lock()
@@ -61,7 +65,8 @@ fn start_audio(state: State<'_, AppState>) -> Result<AudioConfig, String> {
         return Ok(session.config);
     }
 
-    let session = start_default_passthrough().map_err(|error| error.to_string())?;
+    let session = start_passthrough(input_device.as_deref(), output_device.as_deref())
+        .map_err(|error| error.to_string())?;
     session
         .control
         .update_effects(audio.effects)
