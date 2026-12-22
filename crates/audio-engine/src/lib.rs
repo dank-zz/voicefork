@@ -111,7 +111,7 @@ impl LinearResampler {
         self.phase += self.input_per_output;
         while self.phase >= 1.0 {
             self.previous.copy_from_slice(&self.next);
-            self.read_frame(queue, &mut self.next);
+            Self::read_frame(queue, &mut self.next);
             self.phase -= 1.0;
         }
     }
