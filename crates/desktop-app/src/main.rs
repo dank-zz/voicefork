@@ -113,16 +113,14 @@ fn audio_owner_thread(receiver: Receiver<AudioCommand>) {
                     Ok(active.config)
                 } else {
                     match start_passthrough(input_device.as_deref(), output_device.as_deref()) {
-                        Ok(new_session) => {
-                            match new_session.control.update_effects(effects) {
-                                Ok(()) => {
-                                    let config = new_session.config;
-                                    session = Some(new_session);
-                                    Ok(config)
-                                }
-                                Err(error) => Err(error.to_string()),
+                        Ok(new_session) => match new_session.control.update_effects(effects) {
+                            Ok(()) => {
+                                let config = new_session.config;
+                                session = Some(new_session);
+                                Ok(config)
                             }
-                        }
+                            Err(error) => Err(error.to_string()),
+                        },
                         Err(error) => Err(error.to_string()),
                     }
                 };
