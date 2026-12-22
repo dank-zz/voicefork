@@ -259,7 +259,12 @@ struct AppState {
     ai: Mutex<Option<AiWorker>>,
 }
 
-fn ai_request(app: &AppHandle, state: &AppState, command: &str, payload: Value) -> Result<Value, String> {
+fn ai_request(
+    app: &AppHandle,
+    state: &AppState,
+    command: &str,
+    payload: Value,
+) -> Result<Value, String> {
     let mut guard = state
         .ai
         .lock()
@@ -359,7 +364,11 @@ fn ai_search_voices(
 }
 
 #[tauri::command]
-fn ai_list_repo_voices(app: AppHandle, repo_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+fn ai_list_repo_voices(
+    app: AppHandle,
+    repo_id: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
     ai_request(&app, &state, "list_repo_voices", json!({"repo_id": repo_id}))
 }
 
@@ -421,12 +430,20 @@ fn ai_start_training(
 }
 
 #[tauri::command]
-fn ai_training_status(app: AppHandle, job_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+fn ai_training_status(
+    app: AppHandle,
+    job_id: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
     ai_request(&app, &state, "training_status", json!({"job_id": job_id}))
 }
 
 #[tauri::command]
-fn ai_cancel_training(app: AppHandle, job_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+fn ai_cancel_training(
+    app: AppHandle,
+    job_id: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
     ai_request(&app, &state, "cancel_training", json!({"job_id": job_id}))
 }
 
