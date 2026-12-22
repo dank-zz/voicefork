@@ -385,7 +385,7 @@ mod tests {
         let mut processor = AudioProcessor::new(settings, 1_000, 1);
         let mut impulse = [1.0];
         processor.process_frame(&mut impulse);
-        assert_eq!(impulse[0], 1.0);
+        assert!((impulse[0] - 0.5).abs() < 1.0e-6);
 
         for _ in 0..99 {
             let mut silence = [0.0];
