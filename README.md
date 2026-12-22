@@ -3,7 +3,7 @@
 **A free, open-source alternative to Voicemod.** Real-time AI voices, classic effects and a soundboard
 for Discord, OBS and games. No account, no paywall, and it runs 100% on your own PC.
 
-> **Rust Edition is under active development.** The `rust-foundation` branch now includes a Tauri 2 desktop shell, selectable CPAL input/output devices, live DSP controls (gain, gate, EQ, compressor and echo), a real-time output meter and JSON presets. The original Python application remains intact while Rust feature parity is built and validated. See [RUST_MIGRATION.md](RUST_MIGRATION.md) for the migration status. This is a development preview, not yet a replacement for the current Python app.
+> **Rust Edition is under active development.** The `rust-foundation` branch now includes a Tauri 2 desktop shell, selectable CPAL input/output devices, live DSP controls (gain, gate, EQ, compressor and echo), a real-time output meter and JSON presets. The original Python application remains intact while Rust feature parity is built and validated. See [RUST_MIGRATION.md](RUST_MIGRATION.md) for the migration status and [RUST_README_RU.md](RUST_README_RU.md) for the Russian Rust preview guide. This is a development preview, not yet a replacement for the current Python app.
 
 <p align="center"><img src="docs/screenshot.png" width="420" alt="Voicefork, AI voice tab, live"></p>
 
