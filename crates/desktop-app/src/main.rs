@@ -37,15 +37,14 @@ fn preset_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let name = name.trim();
     if name.is_empty()
         || name.len() > 48
-        || !name
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-' || character == '_')
+        || !name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
     {
         return Err("Preset name may contain only Latin letters, numbers, - and _ (max 48)".into());
     }
     Ok(preset_directory(app)?.join(format!("{name}.json")))
 }
-
 
 #[tauri::command]
 fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
@@ -124,11 +123,7 @@ fn apply_preset(name: String, state: State<'_, AppState>) -> Result<AudioEffects
 }
 
 #[tauri::command]
-fn save_preset(
-    app: AppHandle,
-    name: String,
-    effects: AudioEffects,
-) -> Result<(), String> {
+fn save_preset(app: AppHandle, name: String, effects: AudioEffects) -> Result<(), String> {
     let path = preset_path(&app, &name)?;
     AudioPreset::new(name, effects)
         .save_to_file(path)
