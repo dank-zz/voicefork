@@ -87,6 +87,13 @@
           <div class="effect-title"><label class="switch"><input id="compressor-enabled" type="checkbox"><span></span></label><div><b>Компрессор</b><small>Выравнивание динамики голоса</small></div></div>
           <div class="range-wrap"><label class="range-label">Соотношение</label><input id="compressor-ratio" type="range" min="1" max="10" step="0.5" value="3"><output id="compressor-ratio-value">3:1</output></div>
         </div>
+        <div class="effect-row">
+          <div class="effect-title"><label class="switch"><input id="echo-enabled" type="checkbox"><span></span></label><div><b>Echo</b><small>Пространственное эхо с обратной связью</small></div></div>
+          <div class="eq-controls echo-controls">
+            <div><label>Задержка</label><input id="echo-delay" type="range" min="10" max="1800" step="10" value="300"><output id="echo-delay-value">300 ms</output></div>
+            <div><label>Смешивание</label><input id="echo-mix" type="range" min="0" max="1" step="0.05" value="0.2"><output id="echo-mix-value">20%</output></div>
+          </div>
+        </div>
         <div class="panel-footer"><span id="apply-status">Настройки применяются в реальном времени</span><button class="ghost-button" id="reset-effects">Сбросить эффекты</button></div>
       </section>
       <footer>Voicefork Rust Edition <span>•</span> Rust audio core <span>•</span> Python AI worker будет подключён отдельным модулем</footer>
