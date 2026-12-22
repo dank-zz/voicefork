@@ -77,6 +77,36 @@
         <p class="soundboard-note">Поддерживаются WAV PCM и Float. Клип преобразуется под текущую частоту и количество каналов аудиовыхода. Сначала запустите мониторинг.</p>
       </section>
 
+      <section class="panel ai-panel">
+        <div class="panel-heading"><div><span class="eyebrow">PYTHON · RVC · TRAINING</span><h2>AI-движок</h2></div><span class="live-pill" id="ai-worker-state">ОТКЛЮЧЁН</span></div>
+        <div class="ai-config">
+          <label>Python executable<input id="ai-python" value="python" spellcheck="false"></label>
+          <label>Папка проекта<input id="ai-root" placeholder="Автоматически из исходников" spellcheck="false"></label>
+        </div>
+        <div class="ai-actions">
+          <button class="ghost-button" id="ai-connect">Подключить Python</button>
+          <button class="ghost-button" id="ai-disconnect" disabled>Отключить</button>
+          <button class="ghost-button" id="ai-torch" disabled>PyTorch / CUDA</button>
+          <button class="ghost-button" id="ai-assets" disabled>Проверить модели</button>
+          <button class="ghost-button" id="ai-voices" disabled>Мои голоса</button>
+        </div>
+        <div class="ai-search">
+          <input id="ai-search-query" placeholder="Название голоса или автора">
+          <button class="ghost-button" id="ai-search" disabled>Поиск Hugging Face</button>
+        </div>
+        <div class="ai-training">
+          <input id="ai-training-name" placeholder="Название новой модели">
+          <select id="ai-training-preset"><option>Quick</option><option selected>Standard</option><option>Best</option></select>
+          <input id="ai-recordings-path" placeholder="Путь к папке с WAV-записями">
+          <button class="ghost-button" id="ai-training-start" disabled>Начать обучение</button>
+          <button class="ghost-button" id="ai-training-cancel" disabled>Отменить</button>
+        </div>
+        <div class="ai-progress"><div id="ai-progress-fill"></div></div>
+        <div class="ai-status" id="ai-status">Python worker не запущен.</div>
+        <pre class="ai-output" id="ai-output">RVC worker: ожидание подключения</pre>
+        <p class="soundboard-note">Python используется только для AI/RVC и обучения. Живой RVC-инференс пока не подключён к аудиопотоку Rust.</p>
+      </section>
+
       <section class="panel effects-panel">
         <div class="panel-heading"><div><span class="eyebrow">REAL-TIME PROCESSING</span><h2>Цепочка эффектов</h2></div><span class="live-pill">LIVE CONTROL</span></div>
         <div class="effect-row">
