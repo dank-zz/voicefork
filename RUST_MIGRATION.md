@@ -1,35 +1,50 @@
 # Voicefork Rust Edition — migration status
 
-The original Python implementation remains intact while the Rust implementation is built alongside it.
+The original Python implementation remains intact while the Rust implementation is built alongside it. The Rust desktop shell is now present on `rust-foundation`; it is a development preview and does not replace the original app yet.
 
-## Current milestone: Rust foundation
+## Current milestone: desktop shell and live audio controls
 
 - [x] Cargo workspace created.
-- [x] Audio device discovery crate added using CPAL.
-- [x] Initial allocation-free audio block passthrough primitive added.
-- [x] Unit tests added for the audio configuration and passthrough behavior.
-- [ ] Verify the workspace on Windows with `cargo test --workspace`.
-- [ ] Add the Tauri desktop shell.
-- [ ] Implement a real CPAL input/output stream.
-- [ ] Add a bounded, preallocated audio transport between callback and processing workers.
+- [x] CPAL audio-device discovery.
+- [x] CPAL default-device microphone-to-output monitoring stream.
+- [x] Bounded lock-free audio transport and streaming sample-rate conversion.
+- [x] Gain, Noise Gate, three-band EQ and compressor DSP primitives.
+- [x] Lock-free live effect updates without restarting the audio stream.
+- [x] Built-in presets: Clean, Radio, Warm and Broadcast.
+- [x] JSON save/load for user presets.
+- [x] Tauri 2 desktop shell with a Russian-language Liquid Glass-inspired UI.
+- [x] Device list, monitoring start/stop, effect controls and preset management.
+- [ ] Verify desktop app on a physical Windows audio device.
+- [ ] Implement selectable input/output devices and their supported formats.
+- [ ] Add a virtual microphone/output device for Discord, OBS and games.
+- [ ] Replace the linear interpolator with a high-quality band-limited resampler.
+- [ ] Add soundboard, hotkeys, profiles and diagnostics.
+- [ ] Connect the Python RVC worker over a supervised IPC bridge.
+- [ ] Add signed Windows installers and release automation.
 
 ## Workspace layout
 
 - `crates/audio-devices` — input/output device discovery.
-- `crates/audio-engine` — real-time audio primitives and processing pipeline.
+- `crates/audio-engine` — CPAL streams, bounded audio transport, DSP and presets.
+- `crates/desktop-app` — Tauri 2 desktop application and Russian UI.
 
-## Engineering rules
+## Run locally (Windows)
 
-1. The audio callback must not perform blocking I/O, network access, logging, or unbounded allocation.
-2. Audio transport must use bounded preallocated buffers.
-3. UI work and AI inference must never run on the audio callback thread.
-4. Python is reserved for the RVC/AI worker during the migration.
-5. The existing Python application remains available until Rust feature parity is verified.
-
-## Local verification
+Install the stable Rust toolchain, Microsoft C++ Build Tools and the WebView2 Runtime, then run:
 
 ```powershell
 cargo fmt --all -- --check
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
+cargo run -p voicefork-desktop
 ```
+
+The current Start button runs microphone-to-default-output monitoring. Use headphones to prevent feedback. This is not yet a virtual microphone and does not yet route processed audio into Discord/OBS.
+
+## Engineering rules
+
+1. Audio callbacks must not perform blocking I/O, network access, logging, or unbounded allocation.
+2. Audio transport must use bounded preallocated buffers.
+3. UI work and AI inference must never run on the audio callback thread.
+4. Python is reserved for the RVC/AI worker during the migration.
+5. The existing Python application remains available until Rust feature parity is verified.
