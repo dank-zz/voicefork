@@ -181,7 +181,7 @@ impl LinearResampler {
                 let input_channel = if self.input_channels == 1 {
                     0
                 } else {
-                    channel.min(self.input_channels - 1)
+                    channel % self.input_channels
                 };
                 let a = self.previous[input_channel];
                 let b = self.next[input_channel];
