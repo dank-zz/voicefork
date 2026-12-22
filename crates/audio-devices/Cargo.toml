@@ -8,3 +8,5 @@ rust-version.workspace = true
 [dependencies]
 cpal.workspace = true
 thiserror.workspace = true
+
+serde.workspace = true
