@@ -95,7 +95,7 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
     }
 
     let config = AudioConfig {
-        sample_rate: input_config.sample_rate,
+        sample_rate: input_config.sample_rate.0,
         channels: input_config.channels,
         block_frames: 256,
     };
