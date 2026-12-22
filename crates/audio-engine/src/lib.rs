@@ -458,20 +458,28 @@ mod tests {
 
     #[test]
     fn live_control_queues_effect_updates_without_stream_restart() {
-        let control = AudioControl { updates: Arc::new(ArrayQueue::new(8)) };
-        control.update_effects(AudioEffects { gain: 1.5, ..AudioEffects::default() }).unwrap();
+        let control = AudioControl {
+            updates: Arc::new(ArrayQueue::new(8)),
+        };
+        control
+            .update_effects(AudioEffects {
+                gain: 1.5,
+                ..AudioEffects::default()
+            })
+            .unwrap();
         let latest = control.updates.pop().unwrap();
         assert_eq!(latest.gain, 1.5);
     }
 
     #[test]
     fn live_control_reports_full_queue_instead_of_blocking() {
-        let control = AudioControl { updates: Arc::new(ArrayQueue::new(1)) };
+        let control = AudioControl {
+            updates: Arc::new(ArrayQueue::new(1)),
+        };
         control.update_effects(AudioEffects::default()).unwrap();
         assert_eq!(
             control.update_effects(AudioEffects::default()),
             Err(AudioControlError::QueueFull)
         );
     }
-
 }
