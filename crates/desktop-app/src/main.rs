@@ -369,7 +369,12 @@ fn ai_list_repo_voices(
     repo_id: String,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
-    ai_request(&app, &state, "list_repo_voices", json!({"repo_id": repo_id}))
+    ai_request(
+        &app,
+        &state,
+        "list_repo_voices",
+        json!({"repo_id": repo_id}),
+    )
 }
 
 #[tauri::command]
