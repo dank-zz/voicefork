@@ -284,8 +284,8 @@ where
             while let Some(settings) = controls.pop() {
                 processor.set_settings(settings);
             }
-            for output_frame in samples.chunks_mut(channels) {
-                if output_frame.len() != channels {
+            for output_frame in samples.chunks_mut(output_channels) {
+                if output_frame.len() != output_channels {
                     for sample in output_frame {
                         *sample = convert(0.0);
                     }
@@ -489,6 +489,33 @@ mod tests {
         assert_eq!(frame[0], 0.5);
         resampler.process_frame(&queue, &mut frame);
         assert_eq!(frame[0], 1.0);
+    }
+
+    #[test]
+    fn resampler_duplicates_mono_input_to_stereo_output() {
+        let queue = ArrayQueue::new(8);
+        queue.push(0.25).unwrap();
+        queue.push(-0.5).unwrap();
+        let mut resampler = LinearResampler::new(48_000, 48_000, 1, 2);
+        let mut frame = [0.0; 2];
+        resampler.process_frame(&queue, &mut frame);
+        assert_eq!(frame, [0.25, 0.25]);
+        resampler.process_frame(&queue, &mut frame);
+        assert_eq!(frame, [-0.5, -0.5]);
+    }
+
+    #[test]
+    fn resampler_downmixes_stereo_input_to_mono_output() {
+        let queue = ArrayQueue::new(8);
+        for sample in [0.5, -0.5, 1.0, 0.0] {
+            queue.push(sample).unwrap();
+        }
+        let mut resampler = LinearResampler::new(48_000, 48_000, 2, 1);
+        let mut frame = [0.0];
+        resampler.process_frame(&queue, &mut frame);
+        assert_eq!(frame[0], 0.0);
+        resampler.process_frame(&queue, &mut frame);
+        assert_eq!(frame[0], 0.5);
     }
 
     #[test]
