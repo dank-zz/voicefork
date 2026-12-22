@@ -68,8 +68,12 @@ pub struct PassthroughSession {
 /// separate, tested stage rather than hidden inside the real-time callback.
 pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineError> {
     let host = cpal::default_host();
-    let input_device = host.default_input_device().ok_or(AudioEngineError::NoInputDevice)?;
-    let output_device = host.default_output_device().ok_or(AudioEngineError::NoOutputDevice)?;
+    let input_device = host
+        .default_input_device()
+        .ok_or(AudioEngineError::NoInputDevice)?;
+    let output_device = host
+        .default_output_device()
+        .ok_or(AudioEngineError::NoOutputDevice)?;
 
     let input_supported = input_device.default_input_config()?;
     let output_supported = output_device
