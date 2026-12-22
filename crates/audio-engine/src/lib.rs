@@ -22,6 +22,7 @@ pub struct AudioControl {
     updates: Arc<ArrayQueue<AudioEffects>>,
     peak_level: Arc<AtomicU32>,
     soundboard: Arc<ArrayQueue<f32>>,
+    soundboard_gain: Arc<AtomicU32>,
 }
 
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +64,17 @@ impl AudioControl {
     /// Clear queued soundboard audio without touching the microphone stream.
     pub fn stop_sound(&self) {
         while self.soundboard.pop().is_some() {}
+    }
+
+    /// Set soundboard playback gain from 0.0 (muted) to 2.0 (200%).
+    pub fn set_soundboard_gain(&self, gain: f32) {
+        let gain = if gain.is_finite() {
+            gain.clamp(0.0, 2.0)
+        } else {
+            1.0
+        };
+        self.soundboard_gain
+            .store(gain.to_bits(), Ordering::Relaxed);
     }
 
     /// Queue a complete settings snapshot. The audio callback consumes it
@@ -296,6 +308,7 @@ struct OutputStreamPipeline {
     controls: Arc<ArrayQueue<AudioEffects>>,
     peak_level: Arc<AtomicU32>,
     soundboard: Arc<ArrayQueue<f32>>,
+    soundboard_gain: Arc<AtomicU32>,
 }
 
 fn build_output_stream<T>(
@@ -316,6 +329,7 @@ where
         controls,
         peak_level,
         soundboard,
+        soundboard_gain,
     } = pipeline;
     let mut resampler =
         LinearResampler::new(input_rate, output_rate, input_channels, output_channels);
@@ -344,9 +358,11 @@ where
 
                 resampler.process_frame(&queue, &mut frame);
                 processor.process_frame(&mut frame);
+                let sound_gain =
+                    f32::from_bits(soundboard_gain.load(Ordering::Relaxed)).clamp(0.0, 2.0);
                 for sample in &mut frame {
                     let sound = soundboard.pop().unwrap_or(0.0);
-                    *sample = (*sample + sound).clamp(-1.0, 1.0);
+                    *sample = (*sample + sound * sound_gain).clamp(-1.0, 1.0);
                 }
                 let peak = frame
                     .iter()
@@ -427,10 +443,12 @@ pub fn start_passthrough(
     let soundboard = Arc::new(ArrayQueue::<f32>::new(
         (config.output_sample_rate as usize * config.channels as usize * 5).max(2048),
     ));
+    let soundboard_gain = Arc::new(AtomicU32::new(1.0_f32.to_bits()));
     let control = AudioControl {
         updates: Arc::clone(&controls),
         peak_level: Arc::clone(&peak_level),
         soundboard: Arc::clone(&soundboard),
+        soundboard_gain: Arc::clone(&soundboard_gain),
     };
 
     let input = match input_format {
@@ -460,6 +478,7 @@ pub fn start_passthrough(
                 controls: Arc::clone(&controls),
                 peak_level: Arc::clone(&peak_level),
                 soundboard: Arc::clone(&soundboard),
+                soundboard_gain: Arc::clone(&soundboard_gain),
             },
             output_f32,
         ),
@@ -652,6 +671,7 @@ mod tests {
             updates: Arc::new(ArrayQueue::new(8)),
             peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
             soundboard: Arc::new(ArrayQueue::new(32)),
+            soundboard_gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
         };
         control
             .update_effects(AudioEffects {
@@ -669,6 +689,7 @@ mod tests {
             updates: Arc::new(ArrayQueue::new(1)),
             peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
             soundboard: Arc::new(ArrayQueue::new(4)),
+            soundboard_gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
         };
         control.play_sound(&[0.25, -0.5, 1.5]).unwrap();
         assert_eq!(control.soundboard.pop(), Some(0.25));
@@ -685,6 +706,7 @@ mod tests {
             updates: Arc::new(ArrayQueue::new(1)),
             peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
             soundboard: Arc::new(ArrayQueue::new(2)),
+            soundboard_gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
         };
         assert_eq!(
             control.play_sound(&[0.1, 0.2, 0.3]),
@@ -698,6 +720,7 @@ mod tests {
             updates: Arc::new(ArrayQueue::new(1)),
             peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
             soundboard: Arc::new(ArrayQueue::new(1)),
+            soundboard_gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
         };
         assert_eq!(control.peak_level(), 0.0);
         control
