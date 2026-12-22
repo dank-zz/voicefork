@@ -3,6 +3,8 @@
 **A free, open-source alternative to Voicemod.** Real-time AI voices, classic effects and a soundboard
 for Discord, OBS and games. No account, no paywall, and it runs 100% on your own PC.
 
+> **Rust Edition is under active development.** The `rust-foundation` branch contains the initial Rust workspace, audio-device discovery and audio-engine primitives. The existing Python application remains intact while the Rust implementation is built and validated. See [RUST_MIGRATION.md](RUST_MIGRATION.md) for the migration status. This branch is a development preview and is not yet a replacement for the current Python app.
+
 <p align="center"><img src="docs/screenshot.png" width="420" alt="Voicefork, AI voice tab, live"></p>
 
 <p align="center">
