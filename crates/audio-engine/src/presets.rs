@@ -5,7 +5,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{AudioControl, AudioEffects, AudioControlError};
+use crate::{AudioControl, AudioControlError, AudioEffects};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AudioPreset {
@@ -24,12 +24,17 @@ pub enum PresetError {
 }
 
 impl From<AudioControlError> for PresetError {
-    fn from(_: AudioControlError) -> Self { Self::ControlQueueFull }
+    fn from(_: AudioControlError) -> Self {
+        Self::ControlQueueFull
+    }
 }
 
 impl AudioPreset {
     pub fn new(name: impl Into<String>, effects: AudioEffects) -> Self {
-        Self { name: name.into(), effects: effects.validated() }
+        Self {
+            name: name.into(),
+            effects: effects.validated(),
+        }
     }
 
     /// Save a preset as human-readable JSON. Call outside the audio callback.
@@ -55,23 +60,46 @@ impl AudioPreset {
     pub fn built_in() -> Vec<Self> {
         vec![
             Self::new("Clean", AudioEffects::default()),
-            Self::new("Radio", AudioEffects {
-                equalizer_enabled: true, eq_low_db: -5.0, eq_mid_db: 3.0, eq_high_db: 2.0,
-                compressor_enabled: true, compressor_threshold_db: -22.0,
-                compressor_ratio: 3.5, compressor_makeup_db: 2.0,
-                ..AudioEffects::default()
-            }),
-            Self::new("Warm", AudioEffects {
-                equalizer_enabled: true, eq_low_db: 3.0, eq_mid_db: 1.0, eq_high_db: -3.0,
-                ..AudioEffects::default()
-            }),
-            Self::new("Broadcast", AudioEffects {
-                noise_gate_enabled: true, noise_gate_threshold_db: -52.0,
-                equalizer_enabled: true, eq_low_db: -2.0, eq_mid_db: 2.5, eq_high_db: 2.0,
-                compressor_enabled: true, compressor_threshold_db: -20.0,
-                compressor_ratio: 4.0, compressor_makeup_db: 3.0,
-                ..AudioEffects::default()
-            }),
+            Self::new(
+                "Radio",
+                AudioEffects {
+                    equalizer_enabled: true,
+                    eq_low_db: -5.0,
+                    eq_mid_db: 3.0,
+                    eq_high_db: 2.0,
+                    compressor_enabled: true,
+                    compressor_threshold_db: -22.0,
+                    compressor_ratio: 3.5,
+                    compressor_makeup_db: 2.0,
+                    ..AudioEffects::default()
+                },
+            ),
+            Self::new(
+                "Warm",
+                AudioEffects {
+                    equalizer_enabled: true,
+                    eq_low_db: 3.0,
+                    eq_mid_db: 1.0,
+                    eq_high_db: -3.0,
+                    ..AudioEffects::default()
+                },
+            ),
+            Self::new(
+                "Broadcast",
+                AudioEffects {
+                    noise_gate_enabled: true,
+                    noise_gate_threshold_db: -52.0,
+                    equalizer_enabled: true,
+                    eq_low_db: -2.0,
+                    eq_mid_db: 2.5,
+                    eq_high_db: 2.0,
+                    compressor_enabled: true,
+                    compressor_threshold_db: -20.0,
+                    compressor_ratio: 4.0,
+                    compressor_makeup_db: 3.0,
+                    ..AudioEffects::default()
+                },
+            ),
         ]
     }
 }
@@ -89,9 +117,14 @@ mod tests {
 
     #[test]
     fn preset_json_round_trip() {
-        let preset = AudioPreset::new("Test", AudioEffects {
-            gain: 1.25, compressor_enabled: true, ..AudioEffects::default()
-        });
+        let preset = AudioPreset::new(
+            "Test",
+            AudioEffects {
+                gain: 1.25,
+                compressor_enabled: true,
+                ..AudioEffects::default()
+            },
+        );
         let json = serde_json::to_string(&preset).unwrap();
         let decoded: AudioPreset = serde_json::from_str(&json).unwrap();
         assert_eq!(decoded, preset);
