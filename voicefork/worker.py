@@ -221,6 +221,7 @@ def _dispatch(command: str, payload: dict, request_id: int):
 
 def main() -> int:
     for line in sys.stdin:
+        request = {}
         try:
             request = json.loads(line)
             request_id = int(request["id"])
@@ -233,8 +234,12 @@ def main() -> int:
             if shutdown:
                 return 0
         except Exception as exc:  # noqa: BLE001 - keep protocol alive after request errors
-            request_id = request.get("id", 0) if isinstance(request, dict) else 0
-            _response(int(request_id or 0), error=str(exc))
+            raw_id = request.get("id", 0) if isinstance(request, dict) else 0
+            try:
+                request_id = int(raw_id or 0)
+            except (TypeError, ValueError):
+                request_id = 0
+            _response(request_id, error=str(exc))
     return 0
 
 
