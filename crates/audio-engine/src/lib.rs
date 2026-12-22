@@ -172,10 +172,8 @@ impl LinearResampler {
 
         if self.output_channels == 1 && self.input_channels > 1 {
             let mut mono = 0.0;
-            for channel in 0..self.input_channels {
-                let a = self.previous[channel];
-                let b = self.next[channel];
-                mono += a + (b - a) * self.phase as f32;
+            for (&previous, &next) in self.previous.iter().zip(&self.next) {
+                mono += previous + (next - previous) * self.phase as f32;
             }
             output[0] = mono / self.input_channels as f32;
         } else {
