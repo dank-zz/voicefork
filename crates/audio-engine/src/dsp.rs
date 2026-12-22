@@ -139,8 +139,7 @@ impl AudioProcessor {
         let channels = channels.max(1);
         let sample_rate_f = sample_rate.max(1) as f32;
         let echo_max_frames = ((sample_rate_f * 2.0) as usize).max(2);
-        let echo_delay_frames = ((settings.echo_delay_ms * 0.001 * sample_rate_f).round()
-            as usize)
+        let echo_delay_frames = ((settings.echo_delay_ms * 0.001 * sample_rate_f).round() as usize)
             .clamp(1, echo_max_frames - 1);
         Self {
             settings,
@@ -287,8 +286,7 @@ impl AudioProcessor {
             let write_index = self.echo_write_frame * self.channels + channel;
             let delayed = self.echo_buffer[echo_index];
             if echo_enabled {
-                self.echo_buffer[write_index] =
-                    (value + delayed * echo_feedback).clamp(-1.0, 1.0);
+                self.echo_buffer[write_index] = (value + delayed * echo_feedback).clamp(-1.0, 1.0);
                 value = value * (1.0 - echo_mix) + delayed * echo_mix;
             } else {
                 self.echo_buffer[write_index] = 0.0;
