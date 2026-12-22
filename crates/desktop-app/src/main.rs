@@ -303,7 +303,6 @@ fn main() {
         .expect("error while running Voicefork desktop application");
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
