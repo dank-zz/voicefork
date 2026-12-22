@@ -15,7 +15,6 @@ mod dsp;
 pub mod presets;
 pub use dsp::{AudioEffects, AudioProcessor};
 pub use presets::{AudioPreset, PresetError};
-pub use SoundboardError;
 
 /// Lock-free control handle for changing effects while the stream is running.
 #[derive(Clone)]
@@ -451,6 +450,7 @@ pub fn start_passthrough(
                 output_channels: config.channels as usize,
                 controls: Arc::clone(&controls),
                 peak_level: Arc::clone(&peak_level),
+                soundboard: Arc::clone(&soundboard),
             },
             output_i16,
         ),
@@ -465,6 +465,7 @@ pub fn start_passthrough(
                 output_channels: config.channels as usize,
                 controls: Arc::clone(&controls),
                 peak_level: Arc::clone(&peak_level),
+                soundboard: Arc::clone(&soundboard),
             },
             output_u16,
         ),
@@ -636,6 +637,32 @@ mod tests {
             .unwrap();
         let latest = control.updates.pop().unwrap();
         assert_eq!(latest.gain, 1.5);
+    }
+
+    #[test]
+    fn soundboard_queues_complete_clip_samples() {
+        let control = AudioControl {
+            updates: Arc::new(ArrayQueue::new(1)),
+            peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
+            soundboard: Arc::new(ArrayQueue::new(4)),
+        };
+        control.play_sound(&[0.25, -0.5, 1.5]).unwrap();
+        assert_eq!(control.soundboard.pop(), Some(0.25));
+        assert_eq!(control.soundboard.pop(), Some(-0.5));
+        assert_eq!(control.soundboard.pop(), Some(1.0));
+    }
+
+    #[test]
+    fn soundboard_rejects_clip_that_does_not_fit() {
+        let control = AudioControl {
+            updates: Arc::new(ArrayQueue::new(1)),
+            peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
+            soundboard: Arc::new(ArrayQueue::new(2)),
+        };
+        assert_eq!(
+            control.play_sound(&[0.1, 0.2, 0.3]),
+            Err(SoundboardError::BufferFull)
+        );
     }
 
     #[test]
