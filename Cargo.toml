@@ -14,6 +14,8 @@ rust-version = "1.78"
 [workspace.dependencies]
 thiserror = "1.0"
 cpal = "0.15.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
 
 [profile.release]
 opt-level = 3
