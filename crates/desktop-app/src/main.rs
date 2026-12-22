@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
 use voicefork_audio_devices::{list_devices, AudioDeviceInfo};
 use voicefork_audio_engine::{
-    start_passthrough, AudioConfig, AudioControl, AudioEffects, AudioPreset, PassthroughSession,
+    start_passthrough, AudioConfig, AudioEffects, AudioPreset, PassthroughSession,
 };
 
 #[derive(Default)]
