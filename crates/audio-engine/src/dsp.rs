@@ -31,13 +31,15 @@ pub struct AudioEffects {
 impl AudioEffects {
     pub fn validated(mut self) -> Self {
         self.gain = finite_clamp(self.gain, 0.0, 4.0, 1.0);
-        self.noise_gate_threshold_db = finite_clamp(self.noise_gate_threshold_db, -96.0, 0.0, -48.0);
+        self.noise_gate_threshold_db =
+            finite_clamp(self.noise_gate_threshold_db, -96.0, 0.0, -48.0);
         self.gate_attack_ms = finite_clamp(self.gate_attack_ms, 0.0, 500.0, 5.0);
         self.gate_release_ms = finite_clamp(self.gate_release_ms, 0.0, 2_000.0, 100.0);
         self.eq_low_db = finite_clamp(self.eq_low_db, -24.0, 24.0, 0.0);
         self.eq_mid_db = finite_clamp(self.eq_mid_db, -24.0, 24.0, 0.0);
         self.eq_high_db = finite_clamp(self.eq_high_db, -24.0, 24.0, 0.0);
-        self.compressor_threshold_db = finite_clamp(self.compressor_threshold_db, -60.0, 0.0, -18.0);
+        self.compressor_threshold_db =
+            finite_clamp(self.compressor_threshold_db, -60.0, 0.0, -18.0);
         self.compressor_ratio = finite_clamp(self.compressor_ratio, 1.0, 20.0, 3.0);
         self.compressor_attack_ms = finite_clamp(self.compressor_attack_ms, 0.0, 500.0, 10.0);
         self.compressor_release_ms = finite_clamp(self.compressor_release_ms, 0.0, 2_000.0, 100.0);
@@ -47,7 +49,11 @@ impl AudioEffects {
 }
 
 fn finite_clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
-    if value.is_finite() { value.clamp(min, max) } else { fallback }
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
 }
 
 impl Default for AudioEffects {
@@ -147,8 +153,10 @@ impl AudioProcessor {
         let settings = settings.validated();
         self.gate_open = smoothing_coefficient(settings.gate_attack_ms, self.sample_rate);
         self.gate_close = smoothing_coefficient(settings.gate_release_ms, self.sample_rate);
-        self.compressor_attack = smoothing_coefficient(settings.compressor_attack_ms, self.sample_rate);
-        self.compressor_release = smoothing_coefficient(settings.compressor_release_ms, self.sample_rate);
+        self.compressor_attack =
+            smoothing_coefficient(settings.compressor_attack_ms, self.sample_rate);
+        self.compressor_release =
+            smoothing_coefficient(settings.compressor_release_ms, self.sample_rate);
         self.gate_threshold = db_to_gain(settings.noise_gate_threshold_db);
         self.compressor_threshold = db_to_gain(settings.compressor_threshold_db);
         self.compressor_makeup = db_to_gain(settings.compressor_makeup_db);
@@ -158,7 +166,9 @@ impl AudioProcessor {
         self.settings = settings;
     }
 
-    pub fn settings(&self) -> AudioEffects { self.settings }
+    pub fn settings(&self) -> AudioEffects {
+        self.settings
+    }
 
     /// Process one interleaved frame in place. A mismatched frame is left
     /// untouched rather than indexing beyond its bounds.
@@ -216,18 +226,25 @@ impl AudioProcessor {
                 } else {
                     self.compressor_release
                 };
-                self.compressor_envelope[channel] += coeff * (level - self.compressor_envelope[channel]);
+                self.compressor_envelope[channel] +=
+                    coeff * (level - self.compressor_envelope[channel]);
 
-                let desired_gain = if self.compressor_envelope[channel] > self.compressor_threshold {
+                let desired_gain = if self.compressor_envelope[channel] > self.compressor_threshold
+                {
                     let compressed = self.compressor_threshold
                         * (self.compressor_envelope[channel] / self.compressor_threshold)
                             .powf(1.0 / self.settings.compressor_ratio);
                     compressed / self.compressor_envelope[channel].max(1.0e-8)
-                } else { 1.0 };
+                } else {
+                    1.0
+                };
                 let coeff = if desired_gain < self.compressor_gain[channel] {
                     self.compressor_attack
-                } else { self.compressor_release };
-                self.compressor_gain[channel] += coeff * (desired_gain - self.compressor_gain[channel]);
+                } else {
+                    self.compressor_release
+                };
+                self.compressor_gain[channel] +=
+                    coeff * (desired_gain - self.compressor_gain[channel]);
                 value *= self.compressor_gain[channel] * self.compressor_makeup;
             }
 
@@ -322,7 +339,10 @@ mod tests {
     #[test]
     fn settings_can_change_without_recreating_processor() {
         let mut processor = AudioProcessor::new(AudioEffects::default(), 48_000, 1);
-        processor.set_settings(AudioEffects { gain: 2.0, ..AudioEffects::default() });
+        processor.set_settings(AudioEffects {
+            gain: 2.0,
+            ..AudioEffects::default()
+        });
         let mut frame = [0.2];
         processor.process_frame(&mut frame);
         assert!((frame[0] - 0.4).abs() < 1.0e-6);
@@ -336,7 +356,8 @@ mod tests {
             compressor_ratio: 100.0,
             eq_low_db: f32::INFINITY,
             ..AudioEffects::default()
-        }.validated();
+        }
+        .validated();
         assert_eq!(settings.gain, 1.0);
         assert_eq!(settings.compressor_ratio, 20.0);
         assert_eq!(settings.eq_low_db, 0.0);
@@ -358,5 +379,4 @@ mod tests {
         assert!(processor.gate_envelope[0] > 0.0);
         assert!(processor.compressor_envelope[0] > 0.0);
     }
-
 }
