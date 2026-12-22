@@ -717,6 +717,26 @@ mod tests {
     }
 
     #[test]
+    fn soundboard_gain_is_atomic_and_bounded() {
+        let control = AudioControl {
+            updates: Arc::new(ArrayQueue::new(1)),
+            peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
+            soundboard: Arc::new(ArrayQueue::new(1)),
+            soundboard_gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
+        };
+        control.set_soundboard_gain(1.5);
+        assert_eq!(
+            f32::from_bits(control.soundboard_gain.load(Ordering::Relaxed)),
+            1.5
+        );
+        control.set_soundboard_gain(f32::NAN);
+        assert_eq!(
+            f32::from_bits(control.soundboard_gain.load(Ordering::Relaxed)),
+            1.0
+        );
+    }
+
+    #[test]
     fn audio_control_peak_meter_starts_at_silence() {
         let control = AudioControl {
             updates: Arc::new(ArrayQueue::new(1)),
