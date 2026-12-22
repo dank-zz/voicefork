@@ -295,9 +295,13 @@ where
     device.build_output_stream(
         config,
         move |samples: &mut [T], _| {
-            // Apply the newest pending settings at the callback boundary.
-            while let Some(settings) = controls.pop() {
-                processor.set_settings(settings);
+            // Drain at most the queue capacity so a concurrent UI producer
+            // can never make this real-time callback spin indefinitely.
+            for _ in 0..8 {
+                match controls.pop() {
+                    Some(settings) => processor.set_settings(settings),
+                    None => break,
+                }
             }
             for output_frame in samples.chunks_mut(output_channels) {
                 if output_frame.len() != output_channels {
