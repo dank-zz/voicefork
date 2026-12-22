@@ -22,7 +22,7 @@ _JOBS: dict[str, dict] = {}
 
 def _emit(message: dict) -> None:
     with _WRITE_LOCK:
-        _PROTOCOL_OUT.write(json.dumps(message, ensure_ascii=False, default=str) + "\n")
+        _PROTOCOL_OUT.write(json.dumps(message, ensure_ascii=True, default=str) + "\n")
         _PROTOCOL_OUT.flush()
 
 
