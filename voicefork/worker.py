@@ -14,8 +14,7 @@ import uuid
 from dataclasses import asdict
 from pathlib import Path
 
-_PROTOCOL_OUT = sys.stdout
-sys.stdout = sys.stderr  # third-party/model logs must never corrupt JSON-lines IPC
+_PROTOCOL_OUT = None  # assigned in main(); importing this module must not redirect application stdout
 _WRITE_LOCK = threading.Lock()
 _JOBS_LOCK = threading.Lock()
 _JOBS: dict[str, dict] = {}
@@ -220,6 +219,9 @@ def _dispatch(command: str, payload: dict, request_id: int):
 
 
 def main() -> int:
+    global _PROTOCOL_OUT
+    _PROTOCOL_OUT = sys.stdout
+    sys.stdout = sys.stderr  # keep third-party/model logs off the protocol stream
     for line in sys.stdin:
         request = {}
         try:
