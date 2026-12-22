@@ -172,10 +172,7 @@ impl AiWorker {
 
 impl Drop for AiWorker {
     fn drop(&mut self) {
-        if self.child.try_wait().ok().flatten().is_none() {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        let _ = self.shutdown();
     }
 }
 
