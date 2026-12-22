@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#101116">
+  <title>Voicefork Rust Edition</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">V</div>
+        <div><strong>VOICEFORK</strong><small>RUST EDITION</small></div>
+      </div>
+      <div class="nav-label">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+      <button class="nav-item active"><span>◉</span> Голос и эффекты</button>
+      <div class="sidebar-bottom">
+        <div class="status-card"><span class="status-dot"></span><div><b id="sidebar-status">Остановлено</b><small>Аудиодвижок</small></div></div>
+        <div class="fork-label">Fork by bezonov x ChatGPT</div>
+        <div class="version">EARLY ACCESS · 0.1.0</div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div><div class="eyebrow">AUDIO WORKSPACE</div><h1>Голос и эффекты</h1></div>
+        <div class="top-actions">
+          <button class="ghost-button" id="refresh-devices">↻ Устройства</button>
+          <button class="start-button" id="toggle-audio"><span class="button-dot"></span><span id="toggle-label">Запустить мониторинг</span></button>
+        </div>
+      </header>
+
+      <section class="warning">
+        <span class="warning-icon">!</span>
+        <div><b>Режим мониторинга микрофона</b><p>Звук с микрофона выводится на устройство воспроизведения. Используйте наушники, чтобы избежать акустической обратной связи.</p></div>
+      </section>
+
+      <section class="device-grid">
+        <article class="panel device-panel">
+          <div class="panel-heading"><div><span class="eyebrow">INPUT / OUTPUT</span><h2>Аудиоустройства</h2></div><span class="live-pill">SYSTEM</span></div>
+          <div id="device-list" class="device-list"><div class="empty">Загрузка устройств…</div></div>
+          <div class="device-foot" id="audio-config">Аудиодвижок не запущен</div>
+        </article>
+        <article class="panel preset-panel">
+          <div class="panel-heading"><div><span class="eyebrow">QUICK START</span><h2>Пресеты</h2></div><span class="live-pill">4 BUILT-IN</span></div>
+          <div class="preset-grid" id="preset-list">
+            <button class="preset-card selected" data-preset="Clean"><b>Clean</b><small>Чистый голос</small></button>
+            <button class="preset-card" data-preset="Radio"><b>Radio</b><small>Радио-эфир</small></button>
+            <button class="preset-card" data-preset="Warm"><b>Warm</b><small>Тёплый тембр</small></button>
+            <button class="preset-card" data-preset="Broadcast"><b>Broadcast</b><small>Вещание</small></button>
+          </div>
+          <div class="save-row"><input id="preset-name" maxlength="48" placeholder="Название пресета"><button class="ghost-button" id="save-preset">Сохранить</button></div>
+          <div id="saved-presets" class="saved-list"></div>
+        </article>
+      </section>
+
+      <section class="panel effects-panel">
+        <div class="panel-heading"><div><span class="eyebrow">REAL-TIME PROCESSING</span><h2>Цепочка эффектов</h2></div><span class="live-pill">LIVE CONTROL</span></div>
+        <div class="effect-row">
+          <div class="effect-title"><div class="effect-icon">↗</div><div><b>Усиление</b><small>Общая громкость сигнала</small></div></div>
+          <div class="range-wrap"><input id="gain" type="range" min="0" max="4" step="0.05" value="1"><output id="gain-value">1.00×</output></div>
+        </div>
+        <div class="effect-row">
+          <div class="effect-title"><label class="switch"><input id="gate-enabled" type="checkbox"><span></span></label><div><b>Noise Gate</b><small>Подавление тихих сигналов</small></div></div>
+          <div class="range-wrap"><label class="range-label">Порог</label><input id="gate-threshold" type="range" min="-90" max="-10" step="1" value="-48"><output id="gate-threshold-value">−48 dB</output></div>
+        </div>
+        <div class="effect-row">
+          <div class="effect-title"><label class="switch"><input id="eq-enabled" type="checkbox"><span></span></label><div><b>Эквалайзер</b><small>Трёхполосная коррекция тембра</small></div></div>
+          <div class="eq-controls">
+            <div><label>Низкие</label><input id="eq-low" type="range" min="-12" max="12" value="0"><output id="eq-low-value">0 dB</output></div>
+            <div><label>Средние</label><input id="eq-mid" type="range" min="-12" max="12" value="0"><output id="eq-mid-value">0 dB</output></div>
+            <div><label>Высокие</label><input id="eq-high" type="range" min="-12" max="12" value="0"><output id="eq-high-value">0 dB</output></div>
+          </div>
+        </div>
+        <div class="effect-row">
+          <div class="effect-title"><label class="switch"><input id="compressor-enabled" type="checkbox"><span></span></label><div><b>Компрессор</b><small>Выравнивание динамики голоса</small></div></div>
+          <div class="range-wrap"><label class="range-label">Соотношение</label><input id="compressor-ratio" type="range" min="1" max="10" step="0.5" value="3"><output id="compressor-ratio-value">3:1</output></div>
+        </div>
+        <div class="panel-footer"><span id="apply-status">Настройки применяются в реальном времени</span><button class="ghost-button" id="reset-effects">Сбросить эффекты</button></div>
+      </section>
+      <footer>Voicefork Rust Edition <span>•</span> Rust audio core <span>•</span> Python AI worker будет подключён отдельным модулем</footer>
+    </main>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
