@@ -135,7 +135,9 @@ impl AiWorker {
                         return Ok(message.result.unwrap_or(Value::Null));
                     }
                     return Err(WorkerError::Remote(
-                        message.error.unwrap_or_else(|| "unspecified worker error".into()),
+                        message
+                            .error
+                            .unwrap_or_else(|| "unspecified worker error".into()),
                     ));
                 }
                 other => {
@@ -204,10 +206,9 @@ mod tests {
         assert_eq!(event.kind, "event");
         assert_eq!(event.job_id.as_deref(), Some("train-1"));
 
-        let response: WorkerEnvelope = serde_json::from_str(
-            r#"{"type":"response","id":9,"ok":true,"result":{"ready":true}}"#,
-        )
-        .unwrap();
+        let response: WorkerEnvelope =
+            serde_json::from_str(r#"{"type":"response","id":9,"ok":true,"result":{"ready":true}}"#)
+                .unwrap();
         assert_eq!(response.id, Some(9));
         assert_eq!(response.ok, Some(true));
         assert!(response.result.unwrap()["ready"].as_bool().unwrap());
