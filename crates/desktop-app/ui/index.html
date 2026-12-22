@@ -73,7 +73,11 @@
         </div>
         <div class="effect-row">
           <div class="effect-title"><label class="switch"><input id="gate-enabled" type="checkbox"><span></span></label><div><b>Noise Gate</b><small>Подавление тихих сигналов</small></div></div>
-          <div class="range-wrap"><label class="range-label">Порог</label><input id="gate-threshold" type="range" min="-90" max="-10" step="1" value="-48"><output id="gate-threshold-value">−48 dB</output></div>
+          <div class="eq-controls">
+            <div><label>Порог</label><input id="gate-threshold" type="range" min="-90" max="-10" step="1" value="-48"><output id="gate-threshold-value">−48 dB</output></div>
+            <div><label>Атака</label><input id="gate-attack" type="range" min="0" max="100" step="1" value="5"><output id="gate-attack-value">5 ms</output></div>
+            <div><label>Спад</label><input id="gate-release" type="range" min="10" max="500" step="5" value="100"><output id="gate-release-value">100 ms</output></div>
+          </div>
         </div>
         <div class="effect-row">
           <div class="effect-title"><label class="switch"><input id="eq-enabled" type="checkbox"><span></span></label><div><b>Эквалайзер</b><small>Трёхполосная коррекция тембра</small></div></div>
@@ -85,12 +89,17 @@
         </div>
         <div class="effect-row">
           <div class="effect-title"><label class="switch"><input id="compressor-enabled" type="checkbox"><span></span></label><div><b>Компрессор</b><small>Выравнивание динамики голоса</small></div></div>
-          <div class="range-wrap"><label class="range-label">Соотношение</label><input id="compressor-ratio" type="range" min="1" max="10" step="0.5" value="3"><output id="compressor-ratio-value">3:1</output></div>
+          <div class="eq-controls">
+            <div><label>Порог</label><input id="compressor-threshold" type="range" min="-48" max="0" step="1" value="-18"><output id="compressor-threshold-value">−18 dB</output></div>
+            <div><label>Соотношение</label><input id="compressor-ratio" type="range" min="1" max="10" step="0.5" value="3"><output id="compressor-ratio-value">3:1</output></div>
+            <div><label>Компенсация</label><input id="compressor-makeup" type="range" min="0" max="12" step="0.5" value="0"><output id="compressor-makeup-value">0 dB</output></div>
+          </div>
         </div>
         <div class="effect-row">
           <div class="effect-title"><label class="switch"><input id="echo-enabled" type="checkbox"><span></span></label><div><b>Echo</b><small>Пространственное эхо с обратной связью</small></div></div>
-          <div class="eq-controls echo-controls">
+          <div class="eq-controls">
             <div><label>Задержка</label><input id="echo-delay" type="range" min="10" max="1800" step="10" value="300"><output id="echo-delay-value">300 ms</output></div>
+            <div><label>Обратная связь</label><input id="echo-feedback" type="range" min="0" max="0.85" step="0.05" value="0.25"><output id="echo-feedback-value">25%</output></div>
             <div><label>Смешивание</label><input id="echo-mix" type="range" min="0" max="1" step="0.05" value="0.2"><output id="echo-mix-value">20%</output></div>
           </div>
         </div>
