@@ -30,9 +30,20 @@ impl AudioControl {
     /// Queue a complete settings snapshot. The audio callback consumes it
     /// without locking or allocating; the stream is not restarted.
     pub fn update_effects(&self, effects: AudioEffects) -> Result<(), AudioControlError> {
-        self.updates
-            .push(effects.validated())
-            .map_err(|_| AudioControlError::QueueFull)
+        let effects = effects.validated();
+        // Prefer the newest complete snapshot. If the small queue is full,
+        // discard one stale pending snapshot and retry a bounded number of times.
+        let mut pending = effects;
+        for _ in 0..8 {
+            match self.updates.push(pending) {
+                Ok(()) => return Ok(()),
+                Err(value) => {
+                    pending = value;
+                    let _ = self.updates.pop();
+                }
+            }
+        }
+        Err(AudioControlError::QueueFull)
     }
 }
 
@@ -488,14 +499,12 @@ mod tests {
     }
 
     #[test]
-    fn live_control_reports_full_queue_instead_of_blocking() {
+    fn live_control_keeps_latest_settings_when_queue_is_full() {
         let control = AudioControl {
             updates: Arc::new(ArrayQueue::new(1)),
         };
-        control.update_effects(AudioEffects::default()).unwrap();
-        assert_eq!(
-            control.update_effects(AudioEffects::default()),
-            Err(AudioControlError::QueueFull)
-        );
+        control.update_effects(AudioEffects { gain: 1.2, ..AudioEffects::default() }).unwrap();
+        control.update_effects(AudioEffects { gain: 1.8, ..AudioEffects::default() }).unwrap();
+        assert_eq!(control.updates.pop().unwrap().gain, 1.8);
     }
 }
