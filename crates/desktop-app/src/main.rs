@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Manager, State};
@@ -46,13 +46,6 @@ fn preset_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Ok(preset_directory(app)?.join(format!("{name}.json")))
 }
 
-fn current_control(state: &State<'_, AppState>) -> Result<Option<AudioControl>, String> {
-    let audio = state
-        .audio
-        .lock()
-        .map_err(|_| "Audio state lock is poisoned".to_owned())?;
-    Ok(audio.session.as_ref().map(|session| session.control.clone()))
-}
 
 #[tauri::command]
 fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
