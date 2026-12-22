@@ -94,6 +94,18 @@
           <input id="ai-search-query" placeholder="Название голоса или автора">
           <button class="ghost-button" id="ai-search" disabled>Поиск Hugging Face</button>
         </div>
+        <div class="ai-repo-tools">
+          <input id="ai-repo-id" placeholder="Hugging Face repo, например author/voice-model">
+          <button class="ghost-button" id="ai-repo-files" disabled>Файлы репозитория</button>
+          <select id="ai-repo-file" disabled><option value="">Сначала загрузите список файлов</option></select>
+          <input id="ai-repo-voice-name" placeholder="Имя устанавливаемого голоса">
+          <button class="ghost-button" id="ai-repo-install" disabled>Установить из репозитория</button>
+        </div>
+        <div class="ai-local-tools">
+          <input id="ai-local-path" placeholder="Путь к локальному .pth или .zip">
+          <input id="ai-local-name" placeholder="Имя локального голоса">
+          <button class="ghost-button" id="ai-local-install" disabled>Импортировать локально</button>
+        </div>
         <div class="ai-training">
           <input id="ai-training-name" placeholder="Название новой модели">
           <select id="ai-training-preset"><option>Quick</option><option selected>Standard</option><option>Best</option></select>
