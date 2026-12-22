@@ -1,7 +1,7 @@
 //! Allocation-free per-frame audio effects for the real-time output callback.
 
-use std::f32::consts::PI;
 use serde::{Deserialize, Serialize};
+use std::f32::consts::PI;
 
 /// User-adjustable effect settings. Default values leave audio unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
