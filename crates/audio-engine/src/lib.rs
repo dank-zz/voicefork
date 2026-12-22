@@ -650,6 +650,9 @@ mod tests {
         assert_eq!(control.soundboard.pop(), Some(0.25));
         assert_eq!(control.soundboard.pop(), Some(-0.5));
         assert_eq!(control.soundboard.pop(), Some(1.0));
+        control.play_sound(&[0.1, 0.2]).unwrap();
+        control.stop_sound();
+        assert_eq!(control.soundboard.pop(), None);
     }
 
     #[test]
