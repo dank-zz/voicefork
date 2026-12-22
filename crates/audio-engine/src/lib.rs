@@ -684,6 +684,7 @@ mod tests {
         let control = AudioControl {
             updates: Arc::new(ArrayQueue::new(1)),
             peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
+            soundboard: Arc::new(ArrayQueue::new(1)),
         };
         control
             .update_effects(AudioEffects {
