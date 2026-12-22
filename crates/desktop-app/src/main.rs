@@ -162,6 +162,7 @@ fn audio_owner_thread(receiver: Receiver<AudioCommand>) {
                     match start_passthrough(input_device.as_deref(), output_device.as_deref()) {
                         Ok(new_session) => match new_session.control.update_effects(effects) {
                             Ok(()) => {
+                                new_session.control.set_soundboard_gain(soundboard_gain);
                                 let config = new_session.config;
                                 session = Some(new_session);
                                 Ok(config)
