@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Mutex;
 
+use serde::Deserialize;
 use serde_json::{json, Value};
 
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -377,15 +378,21 @@ fn ai_list_repo_voices(
     )
 }
 
-#[tauri::command]
-fn ai_install_voice(
-    app: AppHandle,
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InstallVoiceRequest {
     repo_id: String,
     path: String,
     index: Option<String>,
     size: Option<u64>,
     name: String,
     with_index: Option<bool>,
+}
+
+#[tauri::command]
+fn ai_install_voice(
+    app: AppHandle,
+    request: InstallVoiceRequest,
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     ai_request(
@@ -393,12 +400,12 @@ fn ai_install_voice(
         &state,
         "install_voice",
         json!({
-            "repo_id": repo_id,
-            "path": path,
-            "index": index,
-            "size": size.unwrap_or(0),
-            "name": name,
-            "with_index": with_index.unwrap_or(true)
+            "repo_id": request.repo_id,
+            "path": request.path,
+            "index": request.index,
+            "size": request.size.unwrap_or(0),
+            "name": request.name,
+            "with_index": request.with_index.unwrap_or(true)
         }),
     )
 }
