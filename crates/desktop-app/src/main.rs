@@ -355,6 +355,48 @@ fn ai_search_voices(
 }
 
 #[tauri::command]
+fn ai_list_repo_voices(repo_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&state, "list_repo_voices", json!({"repo_id": repo_id}))
+}
+
+#[tauri::command]
+fn ai_install_voice(
+    repo_id: String,
+    path: String,
+    index: Option<String>,
+    size: Option<u64>,
+    name: String,
+    with_index: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    ai_request(
+        &state,
+        "install_voice",
+        json!({
+            "repo_id": repo_id,
+            "path": path,
+            "index": index,
+            "size": size.unwrap_or(0),
+            "name": name,
+            "with_index": with_index.unwrap_or(true)
+        }),
+    )
+}
+
+#[tauri::command]
+fn ai_install_local_voice(
+    path: String,
+    name: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    ai_request(
+        &state,
+        "install_local_voice",
+        json!({"path": path, "name": name}),
+    )
+}
+
+#[tauri::command]
 fn ai_start_training(
     voice_name: String,
     preset: String,
@@ -621,6 +663,9 @@ fn main() {
             ai_assets_status,
             ai_list_voices,
             ai_search_voices,
+            ai_list_repo_voices,
+            ai_install_voice,
+            ai_install_local_voice,
             ai_start_training,
             ai_training_status,
             ai_cancel_training
