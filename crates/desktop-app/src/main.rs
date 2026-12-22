@@ -3,12 +3,16 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Mutex;
+
+use serde_json::{json, Value};
 
 use tauri::{AppHandle, Manager, State};
 use voicefork_audio_devices::{list_devices, AudioDeviceInfo};
 use voicefork_audio_engine::{
     start_passthrough, AudioConfig, AudioEffects, AudioPreset, PassthroughSession,
 };
+use voicefork_ai_bridge::AiWorker;
 
 enum AudioCommand {
     Start {
@@ -252,6 +256,126 @@ fn audio_owner_thread(receiver: Receiver<AudioCommand>) {
 #[derive(Default)]
 struct AppState {
     audio: AudioRuntime,
+    ai: Mutex<Option<AiWorker>>,
+}
+
+fn ai_request(state: &AppState, command: &str, payload: Value) -> Result<Value, String> {
+    let mut guard = state
+        .ai
+        .lock()
+        .map_err(|_| "AI worker state lock is poisoned".to_owned())?;
+    let worker = guard
+        .as_mut()
+        .ok_or_else(|| "Python AI worker is not running".to_owned())?;
+    worker
+        .request(command, payload, |_| {})
+        .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn start_ai_worker(
+    python: Option<String>,
+    project_root: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    let mut guard = state
+        .ai
+        .lock()
+        .map_err(|_| "AI worker state lock is poisoned".to_owned())?;
+    if let Some(worker) = guard.as_mut() {
+        if worker.is_running().map_err(|error| error.to_string())? {
+            return worker.ping().map_err(|error| error.to_string());
+        }
+    }
+
+    let python = python
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "python".to_owned());
+    let root = project_root
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("VOICEFORK_PYTHON_ROOT").map(PathBuf::from))
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    let mut worker = AiWorker::spawn(python, root).map_err(|error| error.to_string())?;
+    let handshake = worker.ping().map_err(|error| error.to_string())?;
+    *guard = Some(worker);
+    Ok(handshake)
+}
+
+#[tauri::command]
+fn stop_ai_worker(state: State<'_, AppState>) -> Result<(), String> {
+    let mut guard = state
+        .ai
+        .lock()
+        .map_err(|_| "AI worker state lock is poisoned".to_owned())?;
+    if let Some(mut worker) = guard.take() {
+        worker.shutdown().map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn ai_worker_status(state: State<'_, AppState>) -> Result<bool, String> {
+    let mut guard = state
+        .ai
+        .lock()
+        .map_err(|_| "AI worker state lock is poisoned".to_owned())?;
+    match guard.as_mut() {
+        Some(worker) => worker.is_running().map_err(|error| error.to_string()),
+        None => Ok(false),
+    }
+}
+
+#[tauri::command]
+fn ai_worker_torch_info(state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&state, "torch_info", json!({}))
+}
+
+#[tauri::command]
+fn ai_assets_status(state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&state, "assets_status", json!({}))
+}
+
+#[tauri::command]
+fn ai_list_voices(state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&state, "list_voices", json!({}))
+}
+
+#[tauri::command]
+fn ai_search_voices(
+    query: String,
+    limit: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    ai_request(
+        &state,
+        "search_voices",
+        json!({"query": query, "limit": limit.unwrap_or(30)}),
+    )
+}
+
+#[tauri::command]
+fn ai_start_training(
+    voice_name: String,
+    preset: String,
+    recordings: String,
+    state: State<'_, AppState>,
+) -> Result<Value, String> {
+    ai_request(
+        &state,
+        "start_training",
+        json!({"voice_name": voice_name, "preset": preset, "recordings": recordings}),
+    )
+}
+
+#[tauri::command]
+fn ai_training_status(job_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&state, "training_status", json!({"job_id": job_id}))
+}
+
+#[tauri::command]
+fn ai_cancel_training(job_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&state, "cancel_training", json!({"job_id": job_id}))
 }
 
 fn decode_wav_for_output(path: &str, config: AudioConfig) -> Result<Vec<f32>, String> {
@@ -489,7 +613,17 @@ fn main() {
             apply_preset,
             save_preset,
             list_saved_presets,
-            load_preset
+            load_preset,
+            start_ai_worker,
+            stop_ai_worker,
+            ai_worker_status,
+            ai_worker_torch_info,
+            ai_assets_status,
+            ai_list_voices,
+            ai_search_voices,
+            ai_start_training,
+            ai_training_status,
+            ai_cancel_training
         ])
         .run(tauri::generate_context!())
         .expect("error while running Voicefork desktop application");
