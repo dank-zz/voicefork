@@ -37,8 +37,6 @@ pub enum AudioControlError {
 }
 
 impl AudioControl {
-    /// Queue a complete settings snapshot. The audio callback consumes it
-    /// without locking or allocating; the stream is not restarted.
     pub fn peak_level(&self) -> f32 {
         f32::from_bits(self.peak_level.load(Ordering::Relaxed)).clamp(0.0, 1.0)
     }
@@ -67,6 +65,8 @@ impl AudioControl {
         while self.soundboard.pop().is_some() {}
     }
 
+    /// Queue a complete settings snapshot. The audio callback consumes it
+    /// without locking or allocating; the stream is not restarted.
     pub fn update_effects(&self, effects: AudioEffects) -> Result<(), AudioControlError> {
         let effects = effects.validated();
         // Prefer the newest complete snapshot. If the small queue is full,
