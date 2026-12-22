@@ -8,11 +8,11 @@ use std::sync::Mutex;
 use serde_json::{json, Value};
 
 use tauri::{AppHandle, Manager, State};
+use voicefork_ai_bridge::AiWorker;
 use voicefork_audio_devices::{list_devices, AudioDeviceInfo};
 use voicefork_audio_engine::{
     start_passthrough, AudioConfig, AudioEffects, AudioPreset, PassthroughSession,
 };
-use voicefork_ai_bridge::AiWorker;
 
 enum AudioCommand {
     Start {
