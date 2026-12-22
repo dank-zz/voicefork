@@ -128,12 +128,12 @@ impl AudioProcessor {
             let mut value = *sample;
 
             if self.settings.equalizer_enabled {
-                let low = self.low_state[channel]
-                    + self.low_alpha * (value - self.low_state[channel]);
+                let low =
+                    self.low_state[channel] + self.low_alpha * (value - self.low_state[channel]);
                 self.low_state[channel] = low;
 
-                let high_smooth = self.high_state[channel]
-                    + self.high_alpha * (value - self.high_state[channel]);
+                let high_smooth =
+                    self.high_state[channel] + self.high_alpha * (value - self.high_state[channel]);
                 self.high_state[channel] = high_smooth;
 
                 let high = value - high_smooth;
@@ -149,8 +149,7 @@ impl AudioProcessor {
             } else {
                 self.gate_close
             };
-            self.envelope[channel] +=
-                envelope_coeff * (level - self.envelope[channel]);
+            self.envelope[channel] += envelope_coeff * (level - self.envelope[channel]);
 
             if self.settings.noise_gate_enabled {
                 let target = if self.envelope[channel] >= self.gate_threshold {
@@ -163,8 +162,7 @@ impl AudioProcessor {
                 } else {
                     self.gate_close
                 };
-                self.gate_gain[channel] +=
-                    coeff * (target - self.gate_gain[channel]);
+                self.gate_gain[channel] += coeff * (target - self.gate_gain[channel]);
                 value *= self.gate_gain[channel];
             }
 
@@ -175,8 +173,7 @@ impl AudioProcessor {
                 } else {
                     self.compressor_release
                 };
-                self.envelope[channel] +=
-                    coeff * (level - self.envelope[channel]);
+                self.envelope[channel] += coeff * (level - self.envelope[channel]);
 
                 let desired_gain = if self.envelope[channel] > self.compressor_threshold {
                     let compressed = self.compressor_threshold
