@@ -469,6 +469,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn wav_decoder_resamples_and_duplicates_mono_audio() {
+        let path = std::env::temp_dir().join(format!(
+            "voicefork-wav-test-{}.wav",
+            std::process::id()
+        ));
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        writer.write_sample(16_384_i16).unwrap();
+        writer.finalize().unwrap();
+
+        let config = AudioConfig {
+            sample_rate: 8_000,
+            output_sample_rate: 16_000,
+            channels: 2,
+            input_channels: 1,
+            block_frames: 256,
+        };
+        let samples = decode_wav_for_output(path.to_str().unwrap(), config).unwrap();
+        assert_eq!(samples.len(), 4);
+        assert!(samples.iter().all(|sample| (*sample - 0.5).abs() < 1.0e-5));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn audio_owner_thread_handles_queries_and_stops_cleanly() {
         let (sender, receiver) = mpsc::channel();
         let worker = std::thread::spawn(move || audio_owner_thread(receiver));
