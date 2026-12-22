@@ -15,7 +15,6 @@ The original Python implementation remains intact while the Rust implementation 
 - [x] Tauri 2 desktop shell with a Russian-language Liquid Glass-inspired UI.
 - [x] Device list, monitoring start/stop, effect controls and preset management.
 - [ ] Verify desktop app on a physical Windows audio device.
-- [ ] Implement selectable input/output devices and their supported formats.
 - [ ] Add a virtual microphone/output device for Discord, OBS and games.
 - [ ] Replace the linear interpolator with a high-quality band-limited resampler.
 - [ ] Add soundboard, hotkeys, profiles and diagnostics.
@@ -39,7 +38,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo run -p voicefork-desktop
 ```
 
-The current Start button runs microphone-to-default-output monitoring. Use headphones to prevent feedback. This is not yet a virtual microphone and does not yet route processed audio into Discord/OBS.
+The current Start button runs microphone-to-output monitoring using the selected devices (or system defaults). Use headphones to prevent feedback. This is not yet a virtual microphone and does not yet route processed audio into Discord/OBS.
 
 ## Engineering rules
 
