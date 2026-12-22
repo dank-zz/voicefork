@@ -230,8 +230,8 @@ struct AppState {
 }
 
 fn decode_wav_for_output(path: &str, config: AudioConfig) -> Result<Vec<f32>, String> {
-    let mut reader = hound::WavReader::open(path)
-        .map_err(|error| format!("Cannot open WAV file: {error}"))?;
+    let mut reader =
+        hound::WavReader::open(path).map_err(|error| format!("Cannot open WAV file: {error}"))?;
     let spec = reader.spec();
     let input_channels = spec.channels as usize;
     if input_channels == 0 || spec.sample_rate == 0 {
@@ -289,7 +289,11 @@ fn decode_wav_for_output(path: &str, config: AudioConfig) -> Result<Vec<f32>, St
                 mono += left + (right - left) * fraction;
             }
             let mono = mono / input_channels as f32;
-            output.push(if mono.is_finite() { mono.clamp(-1.0, 1.0) } else { 0.0 });
+            output.push(if mono.is_finite() {
+                mono.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            });
         } else {
             for channel in 0..output_channels {
                 let source_channel = if input_channels == 1 {
