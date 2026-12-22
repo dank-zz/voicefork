@@ -7,6 +7,7 @@ use std::sync::Arc;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, Stream, StreamConfig};
 use crossbeam_queue::ArrayQueue;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 mod dsp;
@@ -48,7 +49,7 @@ impl AudioControl {
 }
 
 /// Configuration shared by the audio pipeline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioConfig {
     /// Capture device sample rate.
     pub sample_rate: u32,
