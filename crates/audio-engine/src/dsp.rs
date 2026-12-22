@@ -1,9 +1,10 @@
 //! Allocation-free per-frame audio effects for the real-time output callback.
 
 use std::f32::consts::PI;
+use serde::{Deserialize, Serialize};
 
 /// User-adjustable effect settings. Default values leave audio unchanged.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct AudioEffects {
     /// Linear pre-effect volume multiplier. 1.0 is unity gain.
     pub gain: f32,
@@ -25,6 +26,28 @@ pub struct AudioEffects {
     pub compressor_attack_ms: f32,
     pub compressor_release_ms: f32,
     pub compressor_makeup_db: f32,
+}
+
+impl AudioEffects {
+    pub fn validated(mut self) -> Self {
+        self.gain = finite_clamp(self.gain, 0.0, 4.0, 1.0);
+        self.noise_gate_threshold_db = finite_clamp(self.noise_gate_threshold_db, -96.0, 0.0, -48.0);
+        self.gate_attack_ms = finite_clamp(self.gate_attack_ms, 0.0, 500.0, 5.0);
+        self.gate_release_ms = finite_clamp(self.gate_release_ms, 0.0, 2_000.0, 100.0);
+        self.eq_low_db = finite_clamp(self.eq_low_db, -24.0, 24.0, 0.0);
+        self.eq_mid_db = finite_clamp(self.eq_mid_db, -24.0, 24.0, 0.0);
+        self.eq_high_db = finite_clamp(self.eq_high_db, -24.0, 24.0, 0.0);
+        self.compressor_threshold_db = finite_clamp(self.compressor_threshold_db, -60.0, 0.0, -18.0);
+        self.compressor_ratio = finite_clamp(self.compressor_ratio, 1.0, 20.0, 3.0);
+        self.compressor_attack_ms = finite_clamp(self.compressor_attack_ms, 0.0, 500.0, 10.0);
+        self.compressor_release_ms = finite_clamp(self.compressor_release_ms, 0.0, 2_000.0, 100.0);
+        self.compressor_makeup_db = finite_clamp(self.compressor_makeup_db, -12.0, 24.0, 0.0);
+        self
+    }
+}
+
+fn finite_clamp(value: f32, min: f32, max: f32, fallback: f32) -> f32 {
+    if value.is_finite() { value.clamp(min, max) } else { fallback }
 }
 
 impl Default for AudioEffects {
@@ -69,7 +92,8 @@ pub struct AudioProcessor {
     channels: usize,
     low_state: Vec<f32>,
     high_state: Vec<f32>,
-    envelope: Vec<f32>,
+    gate_envelope: Vec<f32>,
+    compressor_envelope: Vec<f32>,
     gate_gain: Vec<f32>,
     compressor_gain: Vec<f32>,
     low_alpha: f32,
@@ -88,6 +112,7 @@ pub struct AudioProcessor {
 
 impl AudioProcessor {
     pub fn new(settings: AudioEffects, sample_rate: u32, channels: usize) -> Self {
+        let settings = settings.validated();
         let channels = channels.max(1);
         let sample_rate_f = sample_rate.max(1) as f32;
         Self {
@@ -96,7 +121,8 @@ impl AudioProcessor {
             channels,
             low_state: vec![0.0; channels],
             high_state: vec![0.0; channels],
-            envelope: vec![0.0; channels],
+            gate_envelope: vec![0.0; channels],
+            compressor_envelope: vec![0.0; channels],
             gate_gain: vec![1.0; channels],
             compressor_gain: vec![1.0; channels],
             low_alpha: 1.0 - (-2.0 * PI * 250.0 / sample_rate_f).exp(),
@@ -116,6 +142,23 @@ impl AudioProcessor {
             high_gain: db_to_gain(settings.eq_high_db),
         }
     }
+
+    pub fn set_settings(&mut self, settings: AudioEffects) {
+        let settings = settings.validated();
+        self.gate_open = smoothing_coefficient(settings.gate_attack_ms, self.sample_rate);
+        self.gate_close = smoothing_coefficient(settings.gate_release_ms, self.sample_rate);
+        self.compressor_attack = smoothing_coefficient(settings.compressor_attack_ms, self.sample_rate);
+        self.compressor_release = smoothing_coefficient(settings.compressor_release_ms, self.sample_rate);
+        self.gate_threshold = db_to_gain(settings.noise_gate_threshold_db);
+        self.compressor_threshold = db_to_gain(settings.compressor_threshold_db);
+        self.compressor_makeup = db_to_gain(settings.compressor_makeup_db);
+        self.low_gain = db_to_gain(settings.eq_low_db);
+        self.mid_gain = db_to_gain(settings.eq_mid_db);
+        self.high_gain = db_to_gain(settings.eq_high_db);
+        self.settings = settings;
+    }
+
+    pub fn settings(&self) -> AudioEffects { self.settings }
 
     /// Process one interleaved frame in place. A mismatched frame is left
     /// untouched rather than indexing beyond its bounds.
@@ -144,7 +187,7 @@ impl AudioProcessor {
             value *= self.settings.gain;
 
             let level = value.abs();
-            let envelope_coeff = if level > self.envelope[channel] {
+            let envelope_coeff = if level > self.gate_envelope[channel] {
                 self.gate_open
             } else {
                 self.gate_close
@@ -168,28 +211,23 @@ impl AudioProcessor {
 
             if self.settings.compressor_enabled {
                 let level = value.abs();
-                let coeff = if level > self.envelope[channel] {
+                let coeff = if level > self.compressor_envelope[channel] {
                     self.compressor_attack
                 } else {
                     self.compressor_release
                 };
-                self.envelope[channel] += coeff * (level - self.envelope[channel]);
+                self.compressor_envelope[channel] += coeff * (level - self.compressor_envelope[channel]);
 
-                let desired_gain = if self.envelope[channel] > self.compressor_threshold {
+                let desired_gain = if self.compressor_envelope[channel] > self.compressor_threshold {
                     let compressed = self.compressor_threshold
-                        * (self.envelope[channel] / self.compressor_threshold)
-                            .powf(1.0 / self.settings.compressor_ratio.max(1.0));
-                    compressed / self.envelope[channel].max(1.0e-8)
-                } else {
-                    1.0
-                };
+                        * (self.compressor_envelope[channel] / self.compressor_threshold)
+                            .powf(1.0 / self.settings.compressor_ratio);
+                    compressed / self.compressor_envelope[channel].max(1.0e-8)
+                } else { 1.0 };
                 let coeff = if desired_gain < self.compressor_gain[channel] {
                     self.compressor_attack
-                } else {
-                    self.compressor_release
-                };
-                self.compressor_gain[channel] +=
-                    coeff * (desired_gain - self.compressor_gain[channel]);
+                } else { self.compressor_release };
+                self.compressor_gain[channel] += coeff * (desired_gain - self.compressor_gain[channel]);
                 value *= self.compressor_gain[channel] * self.compressor_makeup;
             }
 
