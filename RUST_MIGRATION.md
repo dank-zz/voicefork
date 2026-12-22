@@ -11,13 +11,14 @@ The original Python implementation remains intact while the Rust implementation 
 - [x] Gain, Noise Gate, three-band EQ and compressor DSP primitives.
 - [x] Lock-free live effect updates without restarting the audio stream.
 - [x] Built-in presets: Clean, Radio, Warm and Broadcast.
+- [x] WAV soundboard mixer with offline format conversion and a bounded playback queue.
 - [x] JSON save/load for user presets.
 - [x] Tauri 2 desktop shell with a Russian-language Liquid Glass-inspired UI.
 - [x] Device list, monitoring start/stop, effect controls and preset management.
 - [ ] Verify desktop app on a physical Windows audio device.
 - [ ] Add a virtual microphone/output device for Discord, OBS and games.
 - [ ] Replace the linear interpolator with a high-quality band-limited resampler.
-- [ ] Add soundboard, hotkeys, profiles and diagnostics.
+- [ ] Add global hotkeys, push-to-talk, profiles and diagnostics.
 - [ ] Connect the Python RVC worker over a supervised IPC bridge.
 - [x] Add manual Windows x64 executable artifact workflow.
 - [ ] Add signed Windows installers and MSI/NSIS release automation.
