@@ -30,7 +30,7 @@
 
 Установите:
 
-1. Rust stable: https://rustup.rs/
+1. Rust stable 1.94 или новее: https://rustup.rs/
 2. Microsoft C++ Build Tools с компонентом MSVC.
 3. WebView2 Runtime: https://developer.microsoft.com/microsoft-edge/webview2/
 
