@@ -24,6 +24,6 @@
   },
   "bundle": {
     "active": false,
-    "icon": ["../../voicefork/icon.ico"]
+    "icon": ["icons/icon.ico"]
   }
 }
