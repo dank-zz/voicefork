@@ -735,6 +735,7 @@ mod tests {
             updates: Arc::new(ArrayQueue::new(1)),
             peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
             soundboard: Arc::new(ArrayQueue::new(1)),
+            soundboard_gain: Arc::new(AtomicU32::new(1.0_f32.to_bits())),
         };
         control
             .update_effects(AudioEffects {
