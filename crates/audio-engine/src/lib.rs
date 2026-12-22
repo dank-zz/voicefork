@@ -1,18 +1,21 @@
 //! Real-time audio primitives and the first CPAL-backed audio path.
-//! The stream callbacks use a bounded lock-free queue and never allocate, lock,
-//! log, perform I/O, or call into Python.
+//! Stream callbacks use a bounded lock-free queue and preallocated resampler
+//! state. They never allocate, lock, log, perform I/O, or call into Python.
 
 use std::sync::Arc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use cpal::{SampleFormat, Stream};
+use cpal::{SampleFormat, Stream, StreamConfig};
 use crossbeam_queue::ArrayQueue;
 use thiserror::Error;
 
 /// Configuration shared by the audio pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioConfig {
+    /// Capture device sample rate.
     pub sample_rate: u32,
+    /// Playback device sample rate.
+    pub output_sample_rate: u32,
     pub channels: u16,
     pub block_frames: usize,
 }
@@ -21,6 +24,7 @@ impl Default for AudioConfig {
     fn default() -> Self {
         Self {
             sample_rate: 48_000,
+            output_sample_rate: 48_000,
             channels: 1,
             block_frames: 256,
         }
@@ -38,10 +42,10 @@ pub enum AudioEngineError {
     InputConfig(#[from] cpal::DefaultStreamConfigError),
     #[error("could not read the default output configuration: {0}")]
     OutputConfig(cpal::DefaultStreamConfigError),
-    #[error("input and output formats must both be f32")]
+    #[error("unsupported input or output sample format")]
     UnsupportedSampleFormat,
-    #[error("input and output must use the same sample rate and channel count")]
-    IncompatibleDevices,
+    #[error("input and output must use the same channel count")]
+    IncompatibleChannels,
     #[error("could not build the input stream: {0}")]
     BuildInput(#[source] cpal::BuildStreamError),
     #[error("could not build the output stream: {0}")]
@@ -61,39 +65,153 @@ pub struct PassthroughSession {
     pub config: AudioConfig,
 }
 
-/// Push input samples without waiting. When full, newest samples are dropped.
-/// Returns the number of samples successfully queued.
-fn enqueue_input(queue: &ArrayQueue<f32>, samples: &[f32]) -> usize {
-    let mut queued = 0;
-    for &sample in samples {
-        if queue.push(sample).is_ok() {
-            queued += 1;
-        }
-    }
-    queued
+/// Stateful, allocation-free linear sample-rate converter for interleaved audio.
+struct LinearResampler {
+    channels: usize,
+    input_per_output: f64,
+    phase: f64,
+    previous: Vec<f32>,
+    next: Vec<f32>,
+    initialized: bool,
 }
 
-/// Fill an output block from the queue, zero-filling any underrun.
-/// Returns the number of samples read from the queue.
-fn dequeue_output(queue: &ArrayQueue<f32>, output: &mut [f32]) -> usize {
-    let mut read = 0;
-    for sample in output {
-        match queue.pop() {
-            Some(value) => {
-                *sample = value;
-                read += 1;
-            }
-            None => *sample = 0.0,
+impl LinearResampler {
+    fn new(input_rate: u32, output_rate: u32, channels: usize) -> Self {
+        Self {
+            channels,
+            input_per_output: input_rate as f64 / output_rate as f64,
+            phase: 0.0,
+            previous: vec![0.0; channels],
+            next: vec![0.0; channels],
+            initialized: false,
         }
     }
-    read
+
+    fn read_frame(&self, queue: &ArrayQueue<f32>, frame: &mut [f32]) {
+        for sample in frame {
+            *sample = queue.pop().unwrap_or(0.0);
+        }
+    }
+
+    /// Write one interleaved output frame. The destination is preallocated by
+    /// the stream builder and the method performs no heap allocation.
+    fn process_frame(&mut self, queue: &ArrayQueue<f32>, output: &mut [f32]) {
+        if !self.initialized {
+            self.read_frame(queue, &mut self.previous);
+            self.read_frame(queue, &mut self.next);
+            self.initialized = true;
+        }
+
+        for channel in 0..self.channels {
+            let a = self.previous[channel];
+            let b = self.next[channel];
+            output[channel] = a + (b - a) * self.phase as f32;
+        }
+
+        self.phase += self.input_per_output;
+        while self.phase >= 1.0 {
+            self.previous.copy_from_slice(&self.next);
+            self.read_frame(queue, &mut self.next);
+            self.phase -= 1.0;
+        }
+    }
+}
+
+fn input_f32(sample: f32) -> f32 {
+    sample
+}
+
+fn input_i16(sample: i16) -> f32 {
+    sample as f32 / 32_768.0
+}
+
+fn input_u16(sample: u16) -> f32 {
+    (sample as f32 - 32_768.0) / 32_768.0
+}
+
+fn output_f32(sample: f32) -> f32 {
+    sample.clamp(-1.0, 1.0)
+}
+
+fn output_i16(sample: f32) -> i16 {
+    let sample = sample.clamp(-1.0, 1.0);
+    if sample < 0.0 {
+        (sample * 32_768.0).round() as i16
+    } else {
+        (sample * 32_767.0).round() as i16
+    }
+}
+
+fn output_u16(sample: f32) -> u16 {
+    ((sample.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65_535.0).round() as u16
+}
+
+fn build_input_stream<T>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    queue: Arc<ArrayQueue<f32>>,
+    convert: fn(T) -> f32,
+) -> Result<Stream, cpal::BuildStreamError>
+where
+    T: cpal::SizedSample + Copy + Send + 'static,
+{
+    device.build_input_stream(
+        config,
+        move |samples: &[T], _| {
+            for &sample in samples {
+                // Overflow drops the newest sample; the callback never waits.
+                let _ = queue.push(convert(sample));
+            }
+        },
+        |_| {},
+        None,
+    )
+}
+
+fn build_output_stream<T>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    queue: Arc<ArrayQueue<f32>>,
+    input_rate: u32,
+    output_rate: u32,
+    channels: usize,
+    convert: fn(f32) -> T,
+) -> Result<Stream, cpal::BuildStreamError>
+where
+    T: cpal::SizedSample + Copy + Send + 'static,
+{
+    let mut resampler = LinearResampler::new(input_rate, output_rate, channels);
+    // Allocate scratch space once, before the real-time callback starts.
+    let mut frame = vec![0.0_f32; channels];
+
+    device.build_output_stream(
+        config,
+        move |samples: &mut [T], _| {
+            for output_frame in samples.chunks_mut(channels) {
+                if output_frame.len() != channels {
+                    for sample in output_frame {
+                        *sample = convert(0.0);
+                    }
+                    continue;
+                }
+
+                resampler.process_frame(&queue, &mut frame);
+                for (destination, source) in output_frame.iter_mut().zip(frame.iter()) {
+                    *destination = convert(*source);
+                }
+            }
+        },
+        |_| {},
+        None,
+    )
 }
 
 /// Open and start a low-latency passthrough on the system's default devices.
 ///
-/// This initial implementation intentionally requires matching f32 device
-/// formats. Resampling and integer-format conversion will be added as a
-/// separate, tested stage rather than hidden inside the real-time callback.
+/// Supports f32, i16 and u16 sample formats. Different input/output sample
+/// rates are bridged with a streaming linear interpolator. Channel counts must
+/// match. Linear interpolation is a simple first resampler; a higher-quality
+/// band-limited resampler can replace it in a later DSP milestone.
 pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineError> {
     let host = cpal::default_host();
     let input_device = host
@@ -108,53 +226,56 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
         .default_output_config()
         .map_err(AudioEngineError::OutputConfig)?;
 
-    if input_supported.sample_format() != SampleFormat::F32
-        || output_supported.sample_format() != SampleFormat::F32
-    {
-        return Err(AudioEngineError::UnsupportedSampleFormat);
-    }
-
+    let input_format = input_supported.sample_format();
+    let output_format = output_supported.sample_format();
     let input_config = input_supported.config();
     let output_config = output_supported.config();
-    if input_config.sample_rate != output_config.sample_rate
-        || input_config.channels != output_config.channels
-    {
-        return Err(AudioEngineError::IncompatibleDevices);
+
+    if input_config.channels != output_config.channels {
+        return Err(AudioEngineError::IncompatibleChannels);
     }
 
     let config = AudioConfig {
         sample_rate: input_config.sample_rate.0,
+        output_sample_rate: output_config.sample_rate.0,
         channels: input_config.channels,
         block_frames: 256,
     };
 
-    // A few hundred milliseconds of headroom at common sample rates.
     let queue = Arc::new(ArrayQueue::<f32>::new(
         (config.sample_rate as usize * config.channels as usize / 2).max(2048),
     ));
 
-    let input_queue = Arc::clone(&queue);
-    let input = input_device
-        .build_input_stream(
-            &input_config,
-            move |samples: &[f32], _| {
-                let _ = enqueue_input(&input_queue, samples);
-            },
-            |_| {},
-            None,
-        )
-        .map_err(AudioEngineError::BuildInput)?;
+    let input = match input_format {
+        SampleFormat::F32 => build_input_stream(
+            &input_device, &input_config, Arc::clone(&queue), input_f32,
+        ),
+        SampleFormat::I16 => build_input_stream(
+            &input_device, &input_config, Arc::clone(&queue), input_i16,
+        ),
+        SampleFormat::U16 => build_input_stream(
+            &input_device, &input_config, Arc::clone(&queue), input_u16,
+        ),
+        _ => return Err(AudioEngineError::UnsupportedSampleFormat),
+    }
+    .map_err(AudioEngineError::BuildInput)?;
 
-    let output = output_device
-        .build_output_stream(
-            &output_config,
-            move |samples: &mut [f32], _| {
-                let _ = dequeue_output(&queue, samples);
-            },
-            |_| {},
-            None,
-        )
-        .map_err(AudioEngineError::BuildOutput)?;
+    let output = match output_format {
+        SampleFormat::F32 => build_output_stream(
+            &output_device, &output_config, Arc::clone(&queue),
+            config.sample_rate, config.output_sample_rate, config.channels as usize, output_f32,
+        ),
+        SampleFormat::I16 => build_output_stream(
+            &output_device, &output_config, Arc::clone(&queue),
+            config.sample_rate, config.output_sample_rate, config.channels as usize, output_i16,
+        ),
+        SampleFormat::U16 => build_output_stream(
+            &output_device, &output_config, Arc::clone(&queue),
+            config.sample_rate, config.output_sample_rate, config.channels as usize, output_u16,
+        ),
+        _ => return Err(AudioEngineError::UnsupportedSampleFormat),
+    }
+    .map_err(AudioEngineError::BuildOutput)?;
 
     input.play().map_err(AudioEngineError::StartInput)?;
     output.play().map_err(AudioEngineError::StartOutput)?;
@@ -183,10 +304,55 @@ mod tests {
             AudioConfig::default(),
             AudioConfig {
                 sample_rate: 48_000,
+                output_sample_rate: 48_000,
                 channels: 1,
                 block_frames: 256,
             }
         );
+    }
+
+    #[test]
+    fn sample_conversion_handles_signed_and_unsigned_pcm() {
+        assert_eq!(input_i16(i16::MIN), -1.0);
+        assert_eq!(input_i16(i16::MAX), 32_767.0 / 32_768.0);
+        assert_eq!(input_u16(0), -1.0);
+        assert_eq!(input_u16(32_768), 0.0);
+        assert_eq!(input_u16(u16::MAX), 32_767.0 / 32_768.0);
+        assert_eq!(output_i16(-1.0), i16::MIN);
+        assert_eq!(output_i16(1.0), i16::MAX);
+        assert_eq!(output_u16(-1.0), 0);
+        assert_eq!(output_u16(0.0), 32_768);
+        assert_eq!(output_u16(1.0), u16::MAX);
+    }
+
+    #[test]
+    fn resampler_interpolates_when_output_rate_is_higher() {
+        let queue = ArrayQueue::new(8);
+        queue.push(0.0).unwrap();
+        queue.push(1.0).unwrap();
+        queue.push(0.0).unwrap();
+        let mut resampler = LinearResampler::new(2, 4, 1);
+        let mut frame = [0.0];
+
+        resampler.process_frame(&queue, &mut frame);
+        assert_eq!(frame[0], 0.0);
+        resampler.process_frame(&queue, &mut frame);
+        assert_eq!(frame[0], 0.5);
+        resampler.process_frame(&queue, &mut frame);
+        assert_eq!(frame[0], 1.0);
+    }
+
+    #[test]
+    fn resampler_preserves_channel_separation() {
+        let queue = ArrayQueue::new(8);
+        for sample in [1.0, -1.0, 0.0, 0.0] {
+            queue.push(sample).unwrap();
+        }
+        let mut resampler = LinearResampler::new(48_000, 48_000, 2);
+        let mut frame = [0.0; 2];
+
+        resampler.process_frame(&queue, &mut frame);
+        assert_eq!(frame, [1.0, -1.0]);
     }
 
     #[test]
@@ -208,9 +374,9 @@ mod tests {
     #[test]
     fn input_queue_drops_newest_samples_when_full() {
         let queue = ArrayQueue::new(2);
-        let queued = enqueue_input(&queue, &[0.1, 0.2, 0.3]);
-
+        let queued = queue.push(0.1).is_ok() as usize + queue.push(0.2).is_ok() as usize;
         assert_eq!(queued, 2);
+        assert!(queue.push(0.3).is_err());
         assert_eq!(queue.pop(), Some(0.1));
         assert_eq!(queue.pop(), Some(0.2));
         assert_eq!(queue.pop(), None);
@@ -222,21 +388,12 @@ mod tests {
         queue.push(0.4).unwrap();
         queue.push(-0.2).unwrap();
         let mut output = [9.0; 3];
-
-        let read = dequeue_output(&queue, &mut output);
-
-        assert_eq!(read, 2);
-        assert_eq!(output, [0.4, -0.2, 0.0]);
-    }
-
-    #[test]
-    fn output_queue_returns_silence_when_empty() {
-        let queue = ArrayQueue::new(4);
-        let mut output = [1.0; 4];
-
-        let read = dequeue_output(&queue, &mut output);
-
-        assert_eq!(read, 0);
-        assert_eq!(output, [0.0; 4]);
+        let mut resampler = LinearResampler::new(48_000, 48_000, 1);
+        resampler.process_frame(&queue, &mut output[..1]);
+        assert_eq!(output[0], 0.4);
+        resampler.process_frame(&queue, &mut output[1..2]);
+        assert_eq!(output[1], -0.2);
+        resampler.process_frame(&queue, &mut output[2..3]);
+        assert_eq!(output[2], 0.0);
     }
 }
