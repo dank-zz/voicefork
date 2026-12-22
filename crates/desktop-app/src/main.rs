@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::mpsc::{self, Receiver, Sender};
 
 use tauri::{AppHandle, Manager, State};
 use voicefork_audio_devices::{list_devices, AudioDeviceInfo};
@@ -10,15 +10,169 @@ use voicefork_audio_engine::{
     start_passthrough, AudioConfig, AudioEffects, AudioPreset, PassthroughSession,
 };
 
-#[derive(Default)]
-struct AudioState {
-    session: Option<PassthroughSession>,
-    effects: AudioEffects,
+enum AudioCommand {
+    Start {
+        input_device: Option<String>,
+        output_device: Option<String>,
+        reply: Sender<Result<AudioConfig, String>>,
+    },
+    Stop {
+        reply: Sender<()>,
+    },
+    SetEffects {
+        effects: AudioEffects,
+        reply: Sender<Result<(), String>>,
+    },
+    GetEffects {
+        reply: Sender<AudioEffects>,
+    },
+    GetPeak {
+        reply: Sender<f32>,
+    },
+}
+
+struct AudioRuntime {
+    sender: Sender<AudioCommand>,
+}
+
+impl Default for AudioRuntime {
+    fn default() -> Self {
+        let (sender, receiver) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("voicefork-audio-owner".into())
+            .spawn(move || audio_owner_thread(receiver))
+            .expect("failed to start audio owner thread");
+        Self { sender }
+    }
+}
+
+impl AudioRuntime {
+    fn start(
+        &self,
+        input_device: Option<String>,
+        output_device: Option<String>,
+    ) -> Result<AudioConfig, String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::Start {
+                input_device,
+                output_device,
+                reply,
+            })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())?
+    }
+
+    fn stop(&self) -> Result<(), String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::Stop { reply })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())
+    }
+
+    fn set_effects(&self, effects: AudioEffects) -> Result<(), String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::SetEffects { effects, reply })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())?
+    }
+
+    fn effects(&self) -> Result<AudioEffects, String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::GetEffects { reply })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())
+    }
+
+    fn peak(&self) -> Result<f32, String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::GetPeak { reply })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())
+    }
+}
+
+/// CPAL streams are intentionally created and destroyed on this dedicated
+/// owner thread: CPAL's cross-platform Stream type is not Send on Windows.
+fn audio_owner_thread(receiver: Receiver<AudioCommand>) {
+    let mut session: Option<PassthroughSession> = None;
+    let mut effects = AudioEffects::default();
+
+    while let Ok(command) = receiver.recv() {
+        match command {
+            AudioCommand::Start {
+                input_device,
+                output_device,
+                reply,
+            } => {
+                let result = if let Some(active) = session.as_ref() {
+                    Ok(active.config)
+                } else {
+                    match start_passthrough(input_device.as_deref(), output_device.as_deref()) {
+                        Ok(new_session) => {
+                            match new_session.control.update_effects(effects) {
+                                Ok(()) => {
+                                    let config = new_session.config;
+                                    session = Some(new_session);
+                                    Ok(config)
+                                }
+                                Err(error) => Err(error.to_string()),
+                            }
+                        }
+                        Err(error) => Err(error.to_string()),
+                    }
+                };
+                let _ = reply.send(result);
+            }
+            AudioCommand::Stop { reply } => {
+                // Drop both CPAL streams on their owner thread.
+                session = None;
+                let _ = reply.send(());
+            }
+            AudioCommand::SetEffects {
+                effects: requested,
+                reply,
+            } => {
+                let requested = requested.validated();
+                let result = session
+                    .as_ref()
+                    .map(|active| {
+                        active
+                            .control
+                            .update_effects(requested)
+                            .map_err(|error| error.to_string())
+                    })
+                    .unwrap_or(Ok(()));
+                if result.is_ok() {
+                    effects = requested;
+                }
+                let _ = reply.send(result);
+            }
+            AudioCommand::GetEffects { reply } => {
+                let _ = reply.send(effects);
+            }
+            AudioCommand::GetPeak { reply } => {
+                let peak = session
+                    .as_ref()
+                    .map(|active| active.control.peak_level())
+                    .unwrap_or(0.0);
+                let _ = reply.send(peak);
+            }
+        }
+    }
+
+    // The channel closes when the application state is dropped. Keep the
+    // CPAL stream lifetime on this thread through application shutdown.
+    drop(session);
 }
 
 #[derive(Default)]
 struct AppState {
-    audio: Mutex<AudioState>,
+    audio: AudioRuntime,
 }
 
 fn preset_directory(app: &AppHandle) -> Result<PathBuf, String> {
@@ -56,72 +210,27 @@ fn start_audio(
     output_device: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<AudioConfig, String> {
-    let mut audio = state
-        .audio
-        .lock()
-        .map_err(|_| "Audio state lock is poisoned".to_owned())?;
-    if let Some(session) = audio.session.as_ref() {
-        return Ok(session.config);
-    }
-
-    let session = start_passthrough(input_device.as_deref(), output_device.as_deref())
-        .map_err(|error| error.to_string())?;
-    session
-        .control
-        .update_effects(audio.effects)
-        .map_err(|error| error.to_string())?;
-    let config = session.config;
-    audio.session = Some(session);
-    Ok(config)
+    state.audio.start(input_device, output_device)
 }
 
 #[tauri::command]
 fn stop_audio(state: State<'_, AppState>) -> Result<(), String> {
-    let mut audio = state
-        .audio
-        .lock()
-        .map_err(|_| "Audio state lock is poisoned".to_owned())?;
-    audio.session = None;
-    Ok(())
+    state.audio.stop()
 }
 
 #[tauri::command]
 fn set_effects(effects: AudioEffects, state: State<'_, AppState>) -> Result<(), String> {
-    let effects = effects.validated();
-    let mut audio = state
-        .audio
-        .lock()
-        .map_err(|_| "Audio state lock is poisoned".to_owned())?;
-    if let Some(session) = audio.session.as_ref() {
-        session
-            .control
-            .update_effects(effects)
-            .map_err(|error| error.to_string())?;
-    }
-    audio.effects = effects;
-    Ok(())
-}
-
-#[tauri::command]
-fn get_audio_peak(state: State<'_, AppState>) -> Result<f32, String> {
-    let audio = state
-        .audio
-        .lock()
-        .map_err(|_| "Audio state lock is poisoned".to_owned())?;
-    Ok(audio
-        .session
-        .as_ref()
-        .map(|session| session.control.peak_level())
-        .unwrap_or(0.0))
+    state.audio.set_effects(effects)
 }
 
 #[tauri::command]
 fn get_effects(state: State<'_, AppState>) -> Result<AudioEffects, String> {
-    let audio = state
-        .audio
-        .lock()
-        .map_err(|_| "Audio state lock is poisoned".to_owned())?;
-    Ok(audio.effects)
+    state.audio.effects()
+}
+
+#[tauri::command]
+fn get_audio_peak(state: State<'_, AppState>) -> Result<f32, String> {
+    state.audio.peak()
 }
 
 #[tauri::command]
@@ -135,7 +244,7 @@ fn apply_preset(name: String, state: State<'_, AppState>) -> Result<AudioEffects
         .into_iter()
         .find(|preset| preset.name.eq_ignore_ascii_case(&name))
         .ok_or_else(|| format!("Unknown built-in preset: {name}"))?;
-    set_effects(preset.effects, state)?;
+    state.audio.set_effects(preset.effects)?;
     Ok(preset.effects)
 }
 
@@ -172,7 +281,7 @@ fn load_preset(
 ) -> Result<AudioEffects, String> {
     let path = preset_path(&app, &name)?;
     let preset = AudioPreset::load_from_file(path).map_err(|error| error.to_string())?;
-    set_effects(preset.effects, state)?;
+    state.audio.set_effects(preset.effects)?;
     Ok(preset.effects)
 }
 
