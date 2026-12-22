@@ -10,7 +10,29 @@ use crossbeam_queue::ArrayQueue;
 use thiserror::Error;
 
 mod dsp;
+pub mod presets;
 pub use dsp::{AudioEffects, AudioProcessor};
+pub use presets::{AudioPreset, PresetError};
+
+/// Lock-free control handle for changing effects while the stream is running.
+#[derive(Clone)]
+pub struct AudioControl {
+    updates: Arc<ArrayQueue<AudioEffects>>,
+}
+
+#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+pub enum AudioControlError {
+    #[error("audio settings queue is full; retry the update")]
+    QueueFull,
+}
+
+impl AudioControl {
+    /// Queue a complete settings snapshot. The audio callback consumes it
+    /// without locking or allocating; the stream is not restarted.
+    pub fn update_effects(&self, effects: AudioEffects) -> Result<(), AudioControlError> {
+        self.updates.push(effects.validated()).map_err(|_| AudioControlError::QueueFull)
+    }
+}
 
 /// Configuration shared by the audio pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +88,7 @@ pub struct PassthroughSession {
     _input: Stream,
     _output: Stream,
     pub config: AudioConfig,
+    pub control: AudioControl,
 }
 
 /// Stateful, allocation-free linear sample-rate converter for interleaved audio.
@@ -178,6 +201,7 @@ fn build_output_stream<T>(
     input_rate: u32,
     output_rate: u32,
     channels: usize,
+    controls: Arc<ArrayQueue<AudioEffects>>,
     convert: fn(f32) -> T,
 ) -> Result<Stream, cpal::BuildStreamError>
 where
@@ -191,6 +215,10 @@ where
     device.build_output_stream(
         config,
         move |samples: &mut [T], _| {
+            // Apply the newest pending settings at the callback boundary.
+            while let Some(settings) = controls.pop() {
+                processor.set_settings(settings);
+            }
             for output_frame in samples.chunks_mut(channels) {
                 if output_frame.len() != channels {
                     for sample in output_frame {
@@ -251,6 +279,9 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
         (config.sample_rate as usize * config.channels as usize / 2).max(2048),
     ));
 
+    let controls = Arc::new(ArrayQueue::<AudioEffects>::new(8));
+    let control = AudioControl { updates: Arc::clone(&controls) };
+
     let input = match input_format {
         SampleFormat::F32 => {
             build_input_stream(&input_device, &input_config, Arc::clone(&queue), input_f32)
@@ -273,6 +304,7 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
             config.sample_rate,
             config.output_sample_rate,
             config.channels as usize,
+            Arc::clone(&controls),
             output_f32,
         ),
         SampleFormat::I16 => build_output_stream(
@@ -282,6 +314,7 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
             config.sample_rate,
             config.output_sample_rate,
             config.channels as usize,
+            Arc::clone(&controls),
             output_i16,
         ),
         SampleFormat::U16 => build_output_stream(
@@ -291,6 +324,7 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
             config.sample_rate,
             config.output_sample_rate,
             config.channels as usize,
+            Arc::clone(&controls),
             output_u16,
         ),
         _ => return Err(AudioEngineError::UnsupportedSampleFormat),
@@ -304,6 +338,7 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
         _input: input,
         _output: output,
         config,
+        control,
     })
 }
 
