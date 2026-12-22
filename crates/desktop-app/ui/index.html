@@ -40,7 +40,11 @@
       <section class="device-grid">
         <article class="panel device-panel">
           <div class="panel-heading"><div><span class="eyebrow">INPUT / OUTPUT</span><h2>Аудиоустройства</h2></div><span class="live-pill">SYSTEM</span></div>
-          <div id="device-list" class="device-list"><div class="empty">Загрузка устройств…</div></div>
+          <div class="device-selects">
+            <label>Устройство ввода<select id="input-device"><option value="">По умолчанию</option></select></label>
+            <label>Устройство вывода<select id="output-device"><option value="">По умолчанию</option></select></label>
+          </div>
+          <div id="device-list" class="device-list compact"><div class="empty">Загрузка устройств…</div></div>
           <div class="device-foot" id="audio-config">Аудиодвижок не запущен</div>
         </article>
         <article class="panel preset-panel">
