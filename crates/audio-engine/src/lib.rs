@@ -593,7 +593,7 @@ mod tests {
         queue.push(0.4).unwrap();
         queue.push(-0.2).unwrap();
         let mut output = [9.0; 3];
-        let mut resampler = LinearResampler::new(48_000, 48_000, 1);
+        let mut resampler = LinearResampler::new(48_000, 48_000, 1, 1);
         resampler.process_frame(&queue, &mut output[..1]);
         assert_eq!(output[0], 0.4);
         resampler.process_frame(&queue, &mut output[1..2]);
