@@ -1,17 +1,19 @@
 //! Audio device discovery for the Voicefork Rust Edition.
 
 use cpal::traits::{DeviceTrait, HostTrait};
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 /// The direction in which an audio device can be used.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum DeviceDirection {
     Input,
     Output,
 }
 
 /// A device discovered on the current audio host.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AudioDeviceInfo {
     pub name: String,
     pub direction: DeviceDirection,
