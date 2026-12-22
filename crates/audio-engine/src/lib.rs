@@ -196,19 +196,29 @@ where
     )
 }
 
-fn build_output_stream<T>(
-    device: &cpal::Device,
-    config: &StreamConfig,
-    queue: Arc<ArrayQueue<f32>>,
+struct OutputStreamPipeline {
     input_rate: u32,
     output_rate: u32,
     channels: usize,
     controls: Arc<ArrayQueue<AudioEffects>>,
+}
+
+fn build_output_stream<T>(
+    device: &cpal::Device,
+    config: &StreamConfig,
+    queue: Arc<ArrayQueue<f32>>,
+    pipeline: OutputStreamPipeline,
     convert: fn(f32) -> T,
 ) -> Result<Stream, cpal::BuildStreamError>
 where
     T: cpal::SizedSample + Copy + Send + 'static,
 {
+    let OutputStreamPipeline {
+        input_rate,
+        output_rate,
+        channels,
+        controls,
+    } = pipeline;
     let mut resampler = LinearResampler::new(input_rate, output_rate, channels);
     let mut processor = AudioProcessor::new(AudioEffects::default(), output_rate, channels);
     // Allocate scratch space once, before the real-time callback starts.
@@ -305,10 +315,12 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
             &output_device,
             &output_config,
             Arc::clone(&queue),
-            config.sample_rate,
-            config.output_sample_rate,
-            config.channels as usize,
-            Arc::clone(&controls),
+            OutputStreamPipeline {
+                input_rate: config.sample_rate,
+                output_rate: config.output_sample_rate,
+                channels: config.channels as usize,
+                controls: Arc::clone(&controls),
+            },
             output_f32,
         ),
         SampleFormat::I16 => build_output_stream(
