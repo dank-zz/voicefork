@@ -302,3 +302,30 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("error while running Voicefork desktop application");
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_owner_thread_handles_queries_and_stops_cleanly() {
+        let (sender, receiver) = mpsc::channel();
+        let worker = std::thread::spawn(move || audio_owner_thread(receiver));
+
+        let (reply, response) = mpsc::channel();
+        sender.send(AudioCommand::GetEffects { reply }).unwrap();
+        assert_eq!(response.recv().unwrap(), AudioEffects::default());
+
+        let (reply, response) = mpsc::channel();
+        sender.send(AudioCommand::GetPeak { reply }).unwrap();
+        assert_eq!(response.recv().unwrap(), 0.0);
+
+        let (reply, response) = mpsc::channel();
+        sender.send(AudioCommand::Stop { reply }).unwrap();
+        response.recv().unwrap();
+
+        drop(sender);
+        worker.join().unwrap();
+    }
+}
