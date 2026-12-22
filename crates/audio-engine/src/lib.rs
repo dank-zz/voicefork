@@ -504,8 +504,18 @@ mod tests {
         let control = AudioControl {
             updates: Arc::new(ArrayQueue::new(1)),
         };
-        control.update_effects(AudioEffects { gain: 1.2, ..AudioEffects::default() }).unwrap();
-        control.update_effects(AudioEffects { gain: 1.8, ..AudioEffects::default() }).unwrap();
+        control
+            .update_effects(AudioEffects {
+                gain: 1.2,
+                ..AudioEffects::default()
+            })
+            .unwrap();
+        control
+            .update_effects(AudioEffects {
+                gain: 1.8,
+                ..AudioEffects::default()
+            })
+            .unwrap();
         assert_eq!(control.updates.pop().unwrap().gain, 1.8);
     }
 }
