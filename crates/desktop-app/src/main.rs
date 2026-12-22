@@ -7,7 +7,7 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use voicefork_ai_bridge::AiWorker;
 use voicefork_audio_devices::{list_devices, AudioDeviceInfo};
 use voicefork_audio_engine::{
@@ -259,7 +259,7 @@ struct AppState {
     ai: Mutex<Option<AiWorker>>,
 }
 
-fn ai_request(state: &AppState, command: &str, payload: Value) -> Result<Value, String> {
+fn ai_request(app: &AppHandle, state: &AppState, command: &str, payload: Value) -> Result<Value, String> {
     let mut guard = state
         .ai
         .lock()
@@ -268,7 +268,9 @@ fn ai_request(state: &AppState, command: &str, payload: Value) -> Result<Value, 
         .as_mut()
         .ok_or_else(|| "Python AI worker is not running".to_owned())?;
     worker
-        .request(command, payload, |_| {})
+        .request(command, payload, |event| {
+            let _ = app.emit("ai-worker-event", event);
+        })
         .map_err(|error| error.to_string())
 }
 
@@ -327,22 +329,23 @@ fn ai_worker_status(state: State<'_, AppState>) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn ai_worker_torch_info(state: State<'_, AppState>) -> Result<Value, String> {
-    ai_request(&state, "torch_info", json!({}))
+fn ai_worker_torch_info(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&app, &state, "torch_info", json!({}))
 }
 
 #[tauri::command]
-fn ai_assets_status(state: State<'_, AppState>) -> Result<Value, String> {
-    ai_request(&state, "assets_status", json!({}))
+fn ai_assets_status(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&app, &state, "assets_status", json!({}))
 }
 
 #[tauri::command]
-fn ai_list_voices(state: State<'_, AppState>) -> Result<Value, String> {
-    ai_request(&state, "list_voices", json!({}))
+fn ai_list_voices(app: AppHandle, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&app, &state, "list_voices", json!({}))
 }
 
 #[tauri::command]
 fn ai_search_voices(
+    app: AppHandle,
     query: String,
     limit: Option<u32>,
     state: State<'_, AppState>,
@@ -355,12 +358,13 @@ fn ai_search_voices(
 }
 
 #[tauri::command]
-fn ai_list_repo_voices(repo_id: String, state: State<'_, AppState>) -> Result<Value, String> {
-    ai_request(&state, "list_repo_voices", json!({"repo_id": repo_id}))
+fn ai_list_repo_voices(app: AppHandle, repo_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&app, &state, "list_repo_voices", json!({"repo_id": repo_id}))
 }
 
 #[tauri::command]
 fn ai_install_voice(
+    app: AppHandle,
     repo_id: String,
     path: String,
     index: Option<String>,
@@ -385,6 +389,7 @@ fn ai_install_voice(
 
 #[tauri::command]
 fn ai_install_local_voice(
+    app: AppHandle,
     path: String,
     name: String,
     state: State<'_, AppState>,
@@ -398,6 +403,7 @@ fn ai_install_local_voice(
 
 #[tauri::command]
 fn ai_start_training(
+    app: AppHandle,
     voice_name: String,
     preset: String,
     recordings: String,
@@ -411,13 +417,13 @@ fn ai_start_training(
 }
 
 #[tauri::command]
-fn ai_training_status(job_id: String, state: State<'_, AppState>) -> Result<Value, String> {
-    ai_request(&state, "training_status", json!({"job_id": job_id}))
+fn ai_training_status(app: AppHandle, job_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&app, &state, "training_status", json!({"job_id": job_id}))
 }
 
 #[tauri::command]
-fn ai_cancel_training(job_id: String, state: State<'_, AppState>) -> Result<Value, String> {
-    ai_request(&state, "cancel_training", json!({"job_id": job_id}))
+fn ai_cancel_training(app: AppHandle, job_id: String, state: State<'_, AppState>) -> Result<Value, String> {
+    ai_request(&app, &state, "cancel_training", json!({"job_id": job_id}))
 }
 
 fn decode_wav_for_output(path: &str, config: AudioConfig) -> Result<Vec<f32>, String> {
