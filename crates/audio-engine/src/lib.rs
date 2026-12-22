@@ -614,7 +614,9 @@ mod tests {
             peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
         };
         assert_eq!(control.peak_level(), 0.0);
-        control.peak_level.store(0.75_f32.to_bits(), Ordering::Relaxed);
+        control
+            .peak_level
+            .store(0.75_f32.to_bits(), Ordering::Relaxed);
         assert_eq!(control.peak_level(), 0.75);
     }
 
