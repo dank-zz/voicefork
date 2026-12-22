@@ -55,7 +55,10 @@ pub struct AudioConfig {
     pub sample_rate: u32,
     /// Playback device sample rate.
     pub output_sample_rate: u32,
+    /// Number of channels delivered to the output device.
     pub channels: u16,
+    /// Number of channels captured from the input device.
+    pub input_channels: u16,
     pub block_frames: usize,
 }
 
@@ -65,6 +68,7 @@ impl Default for AudioConfig {
             sample_rate: 48_000,
             output_sample_rate: 48_000,
             channels: 1,
+            input_channels: 1,
             block_frames: 256,
         }
     }
@@ -91,8 +95,6 @@ pub enum AudioEngineError {
     OutputConfig(cpal::DefaultStreamConfigError),
     #[error("unsupported input or output sample format")]
     UnsupportedSampleFormat,
-    #[error("input and output must use the same channel count")]
-    IncompatibleChannels,
     #[error("could not build the input stream: {0}")]
     BuildInput(#[source] cpal::BuildStreamError),
     #[error("could not build the output stream: {0}")]
@@ -115,7 +117,8 @@ pub struct PassthroughSession {
 
 /// Stateful, allocation-free linear sample-rate converter for interleaved audio.
 struct LinearResampler {
-    channels: usize,
+    input_channels: usize,
+    output_channels: usize,
     input_per_output: f64,
     phase: f64,
     previous: Vec<f32>,
@@ -124,13 +127,19 @@ struct LinearResampler {
 }
 
 impl LinearResampler {
-    fn new(input_rate: u32, output_rate: u32, channels: usize) -> Self {
+    fn new(
+        input_rate: u32,
+        output_rate: u32,
+        input_channels: usize,
+        output_channels: usize,
+    ) -> Self {
         Self {
-            channels,
+            input_channels,
+            output_channels,
             input_per_output: input_rate as f64 / output_rate as f64,
             phase: 0.0,
-            previous: vec![0.0; channels],
-            next: vec![0.0; channels],
+            previous: vec![0.0; input_channels],
+            next: vec![0.0; input_channels],
             initialized: false,
         }
     }
@@ -150,10 +159,30 @@ impl LinearResampler {
             self.initialized = true;
         }
 
-        for channel in 0..self.channels {
-            let a = self.previous[channel];
-            let b = self.next[channel];
-            output[channel] = a + (b - a) * self.phase as f32;
+        if output.len() != self.output_channels {
+            output.fill(0.0);
+            return;
+        }
+
+        if self.output_channels == 1 && self.input_channels > 1 {
+            let mut mono = 0.0;
+            for channel in 0..self.input_channels {
+                let a = self.previous[channel];
+                let b = self.next[channel];
+                mono += a + (b - a) * self.phase as f32;
+            }
+            output[0] = mono / self.input_channels as f32;
+        } else {
+            for (channel, sample) in output.iter_mut().enumerate() {
+                let input_channel = if self.input_channels == 1 {
+                    0
+                } else {
+                    channel.min(self.input_channels - 1)
+                };
+                let a = self.previous[input_channel];
+                let b = self.next[input_channel];
+                *sample = a + (b - a) * self.phase as f32;
+            }
         }
 
         self.phase += self.input_per_output;
@@ -219,7 +248,8 @@ where
 struct OutputStreamPipeline {
     input_rate: u32,
     output_rate: u32,
-    channels: usize,
+    input_channels: usize,
+    output_channels: usize,
     controls: Arc<ArrayQueue<AudioEffects>>,
 }
 
@@ -236,13 +266,16 @@ where
     let OutputStreamPipeline {
         input_rate,
         output_rate,
-        channels,
+        input_channels,
+        output_channels,
         controls,
     } = pipeline;
-    let mut resampler = LinearResampler::new(input_rate, output_rate, channels);
-    let mut processor = AudioProcessor::new(AudioEffects::default(), output_rate, channels);
+    let mut resampler =
+        LinearResampler::new(input_rate, output_rate, input_channels, output_channels);
+    let mut processor =
+        AudioProcessor::new(AudioEffects::default(), output_rate, output_channels);
     // Allocate scratch space once, before the real-time callback starts.
-    let mut frame = vec![0.0_f32; channels];
+    let mut frame = vec![0.0_f32; output_channels];
 
     device.build_output_stream(
         config,
@@ -318,19 +351,16 @@ pub fn start_passthrough(
     let input_config = input_supported.config();
     let output_config = output_supported.config();
 
-    if input_config.channels != output_config.channels {
-        return Err(AudioEngineError::IncompatibleChannels);
-    }
-
     let config = AudioConfig {
         sample_rate: input_config.sample_rate.0,
         output_sample_rate: output_config.sample_rate.0,
-        channels: input_config.channels,
+        channels: output_config.channels,
+        input_channels: input_config.channels,
         block_frames: 256,
     };
 
     let queue = Arc::new(ArrayQueue::<f32>::new(
-        (config.sample_rate as usize * config.channels as usize / 2).max(2048),
+        (config.sample_rate as usize * config.input_channels as usize / 2).max(2048),
     ));
 
     let controls = Arc::new(ArrayQueue::<AudioEffects>::new(8));
@@ -360,7 +390,8 @@ pub fn start_passthrough(
             OutputStreamPipeline {
                 input_rate: config.sample_rate,
                 output_rate: config.output_sample_rate,
-                channels: config.channels as usize,
+                input_channels: config.input_channels as usize,
+                output_channels: config.channels as usize,
                 controls: Arc::clone(&controls),
             },
             output_f32,
@@ -423,6 +454,7 @@ mod tests {
                 sample_rate: 48_000,
                 output_sample_rate: 48_000,
                 channels: 1,
+                input_channels: 1,
                 block_frames: 256,
             }
         );
@@ -448,7 +480,7 @@ mod tests {
         queue.push(0.0).unwrap();
         queue.push(1.0).unwrap();
         queue.push(0.0).unwrap();
-        let mut resampler = LinearResampler::new(2, 4, 1);
+        let mut resampler = LinearResampler::new(2, 4, 1, 1);
         let mut frame = [0.0];
 
         resampler.process_frame(&queue, &mut frame);
@@ -465,7 +497,7 @@ mod tests {
         for sample in [1.0, -1.0, 0.0, 0.0] {
             queue.push(sample).unwrap();
         }
-        let mut resampler = LinearResampler::new(48_000, 48_000, 2);
+        let mut resampler = LinearResampler::new(48_000, 48_000, 2, 2);
         let mut frame = [0.0; 2];
 
         resampler.process_frame(&queue, &mut frame);
