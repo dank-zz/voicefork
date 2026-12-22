@@ -210,6 +210,6 @@ mod tests {
         .unwrap();
         assert_eq!(response.id, Some(9));
         assert_eq!(response.ok, Some(true));
-        assert_eq!(response.result.unwrap()["ready"], true);
+        assert!(response.result.unwrap()["ready"].as_bool().unwrap());
     }
 }
