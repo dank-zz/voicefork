@@ -470,10 +470,8 @@ mod tests {
 
     #[test]
     fn wav_decoder_resamples_and_duplicates_mono_audio() {
-        let path = std::env::temp_dir().join(format!(
-            "voicefork-wav-test-{}.wav",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("voicefork-wav-test-{}.wav", std::process::id()));
         let spec = hound::WavSpec {
             channels: 1,
             sample_rate: 8_000,
