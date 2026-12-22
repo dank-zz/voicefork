@@ -272,8 +272,7 @@ where
     } = pipeline;
     let mut resampler =
         LinearResampler::new(input_rate, output_rate, input_channels, output_channels);
-    let mut processor =
-        AudioProcessor::new(AudioEffects::default(), output_rate, output_channels);
+    let mut processor = AudioProcessor::new(AudioEffects::default(), output_rate, output_channels);
     // Allocate scratch space once, before the real-time callback starts.
     let mut frame = vec![0.0_f32; output_channels];
 
