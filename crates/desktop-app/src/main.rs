@@ -351,6 +351,7 @@ fn ai_search_voices(
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     ai_request(
+        &app,
         &state,
         "search_voices",
         json!({"query": query, "limit": limit.unwrap_or(30)}),
@@ -374,6 +375,7 @@ fn ai_install_voice(
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     ai_request(
+        &app,
         &state,
         "install_voice",
         json!({
@@ -395,6 +397,7 @@ fn ai_install_local_voice(
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     ai_request(
+        &app,
         &state,
         "install_local_voice",
         json!({"path": path, "name": name}),
@@ -410,6 +413,7 @@ fn ai_start_training(
     state: State<'_, AppState>,
 ) -> Result<Value, String> {
     ai_request(
+        &app,
         &state,
         "start_training",
         json!({"voice_name": voice_name, "preset": preset, "recordings": recordings}),
