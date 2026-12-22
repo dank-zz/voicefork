@@ -104,7 +104,10 @@ impl AudioProcessor {
             gate_open: smoothing_coefficient(settings.gate_attack_ms, sample_rate_f),
             gate_close: smoothing_coefficient(settings.gate_release_ms, sample_rate_f),
             compressor_attack: smoothing_coefficient(settings.compressor_attack_ms, sample_rate_f),
-            compressor_release: smoothing_coefficient(settings.compressor_release_ms, sample_rate_f),
+            compressor_release: smoothing_coefficient(
+                settings.compressor_release_ms,
+                sample_rate_f,
+            ),
             gate_threshold: db_to_gain(settings.noise_gate_threshold_db),
             compressor_threshold: db_to_gain(settings.compressor_threshold_db),
             compressor_makeup: db_to_gain(settings.compressor_makeup_db),
@@ -217,7 +220,10 @@ mod tests {
 
     #[test]
     fn gain_changes_level_and_clamps_peak() {
-        let settings = AudioEffects { gain: 2.0, ..AudioEffects::default() };
+        let settings = AudioEffects {
+            gain: 2.0,
+            ..AudioEffects::default()
+        };
         let mut processor = AudioProcessor::new(settings, 48_000, 1);
         let mut frame = [0.3];
         processor.process_frame(&mut frame);
