@@ -30,7 +30,9 @@ impl AudioControl {
     /// Queue a complete settings snapshot. The audio callback consumes it
     /// without locking or allocating; the stream is not restarted.
     pub fn update_effects(&self, effects: AudioEffects) -> Result<(), AudioControlError> {
-        self.updates.push(effects.validated()).map_err(|_| AudioControlError::QueueFull)
+        self.updates
+            .push(effects.validated())
+            .map_err(|_| AudioControlError::QueueFull)
     }
 }
 
@@ -280,7 +282,9 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
     ));
 
     let controls = Arc::new(ArrayQueue::<AudioEffects>::new(8));
-    let control = AudioControl { updates: Arc::clone(&controls) };
+    let control = AudioControl {
+        updates: Arc::clone(&controls),
+    };
 
     let input = match input_format {
         SampleFormat::F32 => {
