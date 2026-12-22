@@ -9,6 +9,9 @@ use cpal::{SampleFormat, Stream, StreamConfig};
 use crossbeam_queue::ArrayQueue;
 use thiserror::Error;
 
+mod dsp;
+pub use dsp::{AudioEffects, AudioProcessor};
+
 /// Configuration shared by the audio pipeline.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioConfig {
@@ -181,6 +184,7 @@ where
     T: cpal::SizedSample + Copy + Send + 'static,
 {
     let mut resampler = LinearResampler::new(input_rate, output_rate, channels);
+    let mut processor = AudioProcessor::new(AudioEffects::default(), output_rate, channels);
     // Allocate scratch space once, before the real-time callback starts.
     let mut frame = vec![0.0_f32; channels];
 
@@ -196,6 +200,7 @@ where
                 }
 
                 resampler.process_frame(&queue, &mut frame);
+                processor.process_frame(&mut frame);
                 for (destination, source) in output_frame.iter_mut().zip(frame.iter()) {
                     *destination = convert(*source);
                 }
