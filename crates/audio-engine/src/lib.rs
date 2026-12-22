@@ -43,6 +43,30 @@ impl AudioControl {
         f32::from_bits(self.peak_level.load(Ordering::Relaxed)).clamp(0.0, 1.0)
     }
 
+    /// Queue a pre-decoded, output-format PCM clip for mixing into the stream.
+    /// The clip is appended from the control thread, never from the audio callback.
+    pub fn play_sound(&self, samples: &[f32]) -> Result<(), SoundboardError> {
+        if samples.len() > self.soundboard.capacity() - self.soundboard.len() {
+            return Err(SoundboardError::BufferFull);
+        }
+        for sample in samples {
+            let sample = if sample.is_finite() {
+                sample.clamp(-1.0, 1.0)
+            } else {
+                0.0
+            };
+            if self.soundboard.push(sample).is_err() {
+                return Err(SoundboardError::BufferFull);
+            }
+        }
+        Ok(())
+    }
+
+    /// Clear queued soundboard audio without touching the microphone stream.
+    pub fn stop_sound(&self) {
+        while self.soundboard.pop().is_some() {}
+    }
+
     pub fn update_effects(&self, effects: AudioEffects) -> Result<(), AudioControlError> {
         let effects = effects.validated();
         // Prefer the newest complete snapshot. If the small queue is full,
