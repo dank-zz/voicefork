@@ -39,6 +39,10 @@ enum AudioCommand {
     StopSound {
         reply: Sender<()>,
     },
+    SetSoundboardGain {
+        gain: f32,
+        reply: Sender<()>,
+    },
 }
 
 struct AudioRuntime {
@@ -128,6 +132,14 @@ impl AudioRuntime {
             .map_err(|error| error.to_string())?;
         response.recv().map_err(|error| error.to_string())
     }
+
+    fn set_soundboard_gain(&self, gain: f32) -> Result<(), String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::SetSoundboardGain { gain, reply })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())
+    }
 }
 
 /// CPAL streams are intentionally created and destroyed on this dedicated
@@ -135,6 +147,7 @@ impl AudioRuntime {
 fn audio_owner_thread(receiver: Receiver<AudioCommand>) {
     let mut session: Option<PassthroughSession> = None;
     let mut effects = AudioEffects::default();
+    let mut soundboard_gain = 1.0_f32;
 
     while let Ok(command) = receiver.recv() {
         match command {
@@ -213,6 +226,17 @@ fn audio_owner_thread(receiver: Receiver<AudioCommand>) {
             AudioCommand::StopSound { reply } => {
                 if let Some(active) = session.as_ref() {
                     active.control.stop_sound();
+                }
+                let _ = reply.send(());
+            }
+            AudioCommand::SetSoundboardGain { gain, reply } => {
+                soundboard_gain = if gain.is_finite() {
+                    gain.clamp(0.0, 2.0)
+                } else {
+                    1.0
+                };
+                if let Some(active) = session.as_ref() {
+                    active.control.set_soundboard_gain(soundboard_gain);
                 }
                 let _ = reply.send(());
             }
@@ -390,6 +414,11 @@ fn stop_sound(state: State<'_, AppState>) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn set_soundboard_gain(gain: f32, state: State<'_, AppState>) -> Result<(), String> {
+    state.audio.set_soundboard_gain(gain)
+}
+
+#[tauri::command]
 fn get_presets() -> Vec<AudioPreset> {
     AudioPreset::built_in()
 }
@@ -454,6 +483,7 @@ fn main() {
             get_audio_peak,
             play_sound,
             stop_sound,
+            set_soundboard_gain,
             get_presets,
             apply_preset,
             save_preset,
