@@ -2,6 +2,7 @@
 //! Stream callbacks use a bounded lock-free queue and preallocated resampler
 //! state. They never allocate, lock, log, perform I/O, or call into Python.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -19,6 +20,7 @@ pub use presets::{AudioPreset, PresetError};
 #[derive(Clone)]
 pub struct AudioControl {
     updates: Arc<ArrayQueue<AudioEffects>>,
+    peak_level: Arc<AtomicU32>,
 }
 
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
@@ -30,6 +32,10 @@ pub enum AudioControlError {
 impl AudioControl {
     /// Queue a complete settings snapshot. The audio callback consumes it
     /// without locking or allocating; the stream is not restarted.
+    pub fn peak_level(&self) -> f32 {
+        f32::from_bits(self.peak_level.load(Ordering::Relaxed)).clamp(0.0, 1.0)
+    }
+
     pub fn update_effects(&self, effects: AudioEffects) -> Result<(), AudioControlError> {
         let effects = effects.validated();
         // Prefer the newest complete snapshot. If the small queue is full,
@@ -251,6 +257,7 @@ struct OutputStreamPipeline {
     input_channels: usize,
     output_channels: usize,
     controls: Arc<ArrayQueue<AudioEffects>>,
+    peak_level: Arc<AtomicU32>,
 }
 
 fn build_output_stream<T>(
@@ -269,6 +276,7 @@ where
         input_channels,
         output_channels,
         controls,
+        peak_level,
     } = pipeline;
     let mut resampler =
         LinearResampler::new(input_rate, output_rate, input_channels, output_channels);
@@ -293,6 +301,10 @@ where
 
                 resampler.process_frame(&queue, &mut frame);
                 processor.process_frame(&mut frame);
+                let peak = frame
+                    .iter()
+                    .fold(0.0_f32, |current, sample| current.max(sample.abs()));
+                peak_level.store(peak.to_bits(), Ordering::Relaxed);
                 for (destination, source) in output_frame.iter_mut().zip(frame.iter()) {
                     *destination = convert(*source);
                 }
@@ -363,8 +375,10 @@ pub fn start_passthrough(
     ));
 
     let controls = Arc::new(ArrayQueue::<AudioEffects>::new(8));
+    let peak_level = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
     let control = AudioControl {
         updates: Arc::clone(&controls),
+        peak_level: Arc::clone(&peak_level),
     };
 
     let input = match input_format {
@@ -392,6 +406,7 @@ pub fn start_passthrough(
                 input_channels: config.input_channels as usize,
                 output_channels: config.channels as usize,
                 controls: Arc::clone(&controls),
+                peak_level: Arc::clone(&peak_level),
             },
             output_f32,
         ),
@@ -576,6 +591,7 @@ mod tests {
     fn live_control_queues_effect_updates_without_stream_restart() {
         let control = AudioControl {
             updates: Arc::new(ArrayQueue::new(8)),
+            peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
         };
         control
             .update_effects(AudioEffects {
@@ -591,6 +607,7 @@ mod tests {
     fn live_control_keeps_latest_settings_when_queue_is_full() {
         let control = AudioControl {
             updates: Arc::new(ArrayQueue::new(1)),
+            peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
         };
         control
             .update_effects(AudioEffects {
