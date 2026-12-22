@@ -11,7 +11,9 @@ The original Python implementation remains intact while the Rust implementation 
 - [x] Gain, Noise Gate, three-band EQ and compressor DSP primitives.
 - [x] Lock-free live effect updates without restarting the audio stream.
 - [x] Built-in presets: Clean, Radio, Warm and Broadcast.
-- [x] WAV soundboard mixer with offline format conversion and a bounded playback queue.
+- [x] WAV soundboard mixer with offline format conversion, bounded playback queue and independent volume control.
+- [x] Rust JSON-lines bridge to an isolated Python worker for RVC model management and training control.
+- [ ] Connect live RVC inference to the Rust audio pipeline through a shared-memory/ring-buffer transport.
 - [x] JSON save/load for user presets.
 - [x] Tauri 2 desktop shell with a Russian-language Liquid Glass-inspired UI.
 - [x] Device list, monitoring start/stop, effect controls and preset management.
