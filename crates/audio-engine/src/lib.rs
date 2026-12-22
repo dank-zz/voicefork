@@ -417,8 +417,10 @@ pub fn start_passthrough(
             OutputStreamPipeline {
                 input_rate: config.sample_rate,
                 output_rate: config.output_sample_rate,
-                channels: config.channels as usize,
+                input_channels: config.input_channels as usize,
+                output_channels: config.channels as usize,
                 controls: Arc::clone(&controls),
+                peak_level: Arc::clone(&peak_level),
             },
             output_i16,
         ),
@@ -429,8 +431,10 @@ pub fn start_passthrough(
             OutputStreamPipeline {
                 input_rate: config.sample_rate,
                 output_rate: config.output_sample_rate,
-                channels: config.channels as usize,
+                input_channels: config.input_channels as usize,
+                output_channels: config.channels as usize,
                 controls: Arc::clone(&controls),
+                peak_level: Arc::clone(&peak_level),
             },
             output_u16,
         ),
