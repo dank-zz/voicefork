@@ -62,8 +62,22 @@ cargo clippy --workspace --all-targets -- -D warnings
 ### 4. Запустить desktop-приложение
 
 ```powershell
+.\scripts-rust\run.ps1
+```
+
+Или напрямую:
+
+```powershell
 cargo run -p voicefork-desktop
 ```
+
+### 5. Собрать Release-версию
+
+```powershell
+.\scripts-rust\build.ps1
+```
+
+Готовый исполняемый файл появится в `target\release\voicefork-desktop.exe`. Это пока не установщик: упаковка MSI/NSIS будет добавлена отдельно.
 
 Первый запуск может занять несколько минут: Cargo загрузит и соберёт зависимости Tauri и аудиодвижка.
 
