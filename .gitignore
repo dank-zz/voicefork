@@ -19,3 +19,10 @@ crash-log.txt
 # local backups / build venv
 *.bak
 .build-venv/
+
+
+# Rust / Tauri
+/target/
+**/target/
+crates/desktop-app/gen/
+crates/desktop-app/.tauri/
