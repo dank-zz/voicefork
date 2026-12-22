@@ -1,6 +1,6 @@
 const invoke = window.__TAURI__?.core?.invoke;
 const $ = (id) => document.getElementById(id);
-const defaults = {gain:1,noise_gate_enabled:false,noise_gate_threshold_db:-48,gate_attack_ms:Number($('gate-attack').value),gate_release_ms:Number($('gate-release').value),equalizer_enabled:false,eq_low_db:0,eq_mid_db:0,eq_high_db:0,compressor_enabled:false,compressor_threshold_db:-18,compressor_ratio:3,compressor_attack_ms:10,compressor_release_ms:100,compressor_makeup_db:0,echo_enabled:$('echo-enabled').checked,echo_delay_ms:Number($('echo-delay').value),echo_feedback:Number($('echo-feedback').value),echo_mix:Number($('echo-mix').value)};
+const defaults = {gain:1,noise_gate_enabled:false,noise_gate_threshold_db:-48,gate_attack_ms:5,gate_release_ms:100,equalizer_enabled:false,eq_low_db:0,eq_mid_db:0,eq_high_db:0,compressor_enabled:false,compressor_threshold_db:-18,compressor_ratio:3,compressor_attack_ms:10,compressor_release_ms:100,compressor_makeup_db:0,echo_enabled:false,echo_delay_ms:300,echo_feedback:0.25,echo_mix:0.2};
 let effects={...defaults};
 let running=false;
 let applyTimer;
