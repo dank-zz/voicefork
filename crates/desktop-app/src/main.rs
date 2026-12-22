@@ -278,9 +278,11 @@ fn decode_wav_for_output(path: &str, config: AudioConfig) -> Result<Vec<f32>, St
 
         if output_channels == 1 && input_channels > 1 {
             let mut mono = 0.0;
-            for channel in 0..input_channels {
-                let left = input_samples[left_frame * input_channels + channel];
-                let right = input_samples[right_frame * input_channels + channel];
+            let left_samples =
+                &input_samples[left_frame * input_channels..(left_frame + 1) * input_channels];
+            let right_samples =
+                &input_samples[right_frame * input_channels..(right_frame + 1) * input_channels];
+            for (&left, &right) in left_samples.iter().zip(right_samples) {
                 mono += left + (right - left) * fraction;
             }
             let mono = mono / input_channels as f32;
