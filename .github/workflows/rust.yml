@@ -26,6 +26,12 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+      - name: Check desktop JavaScript syntax
+        run: node --check crates/desktop-app/ui/app.js
+
+      - name: Validate Tauri configuration
+        run: python -m json.tool crates/desktop-app/tauri.conf.json
+
       - name: Run tests
         run: cargo test --workspace
 
