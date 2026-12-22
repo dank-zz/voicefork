@@ -247,31 +247,46 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
     ));
 
     let input = match input_format {
-        SampleFormat::F32 => build_input_stream(
-            &input_device, &input_config, Arc::clone(&queue), input_f32,
-        ),
-        SampleFormat::I16 => build_input_stream(
-            &input_device, &input_config, Arc::clone(&queue), input_i16,
-        ),
-        SampleFormat::U16 => build_input_stream(
-            &input_device, &input_config, Arc::clone(&queue), input_u16,
-        ),
+        SampleFormat::F32 => {
+            build_input_stream(&input_device, &input_config, Arc::clone(&queue), input_f32)
+        }
+        SampleFormat::I16 => {
+            build_input_stream(&input_device, &input_config, Arc::clone(&queue), input_i16)
+        }
+        SampleFormat::U16 => {
+            build_input_stream(&input_device, &input_config, Arc::clone(&queue), input_u16)
+        }
         _ => return Err(AudioEngineError::UnsupportedSampleFormat),
     }
     .map_err(AudioEngineError::BuildInput)?;
 
     let output = match output_format {
         SampleFormat::F32 => build_output_stream(
-            &output_device, &output_config, Arc::clone(&queue),
-            config.sample_rate, config.output_sample_rate, config.channels as usize, output_f32,
+            &output_device,
+            &output_config,
+            Arc::clone(&queue),
+            config.sample_rate,
+            config.output_sample_rate,
+            config.channels as usize,
+            output_f32,
         ),
         SampleFormat::I16 => build_output_stream(
-            &output_device, &output_config, Arc::clone(&queue),
-            config.sample_rate, config.output_sample_rate, config.channels as usize, output_i16,
+            &output_device,
+            &output_config,
+            Arc::clone(&queue),
+            config.sample_rate,
+            config.output_sample_rate,
+            config.channels as usize,
+            output_i16,
         ),
         SampleFormat::U16 => build_output_stream(
-            &output_device, &output_config, Arc::clone(&queue),
-            config.sample_rate, config.output_sample_rate, config.channels as usize, output_u16,
+            &output_device,
+            &output_config,
+            Arc::clone(&queue),
+            config.sample_rate,
+            config.output_sample_rate,
+            config.channels as usize,
+            output_u16,
         ),
         _ => return Err(AudioEngineError::UnsupportedSampleFormat),
     }
