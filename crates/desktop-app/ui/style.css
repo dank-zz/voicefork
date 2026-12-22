@@ -3,3 +3,4 @@
 
 .meter-panel{padding:13px 18px;margin-bottom:16px}.meter-heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:9px;font-size:9px;color:var(--muted)}.meter-heading output{color:#d8cdfb;font-variant-numeric:tabular-nums}.meter-track{height:7px;border-radius:20px;background:#ffffff0d;overflow:hidden}.meter-fill{height:100%;width:0%;border-radius:20px;background:linear-gradient(90deg,#5bc99b 0%,#b5d46d 65%,#e9a65e 88%,#d96873 100%);transition:width .12s linear}.meter-fill.clipping{background:#ff5269;box-shadow:0 0 12px #ff5269aa}
 .echo-controls{grid-template-columns:repeat(2,minmax(0,1fr))}
+.soundboard-panel{margin-bottom:16px}.soundboard-actions{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.sound-file{flex:1;min-width:160px;color:#d4c6ff;font-size:10px;overflow-wrap:anywhere}.soundboard-actions button:disabled{opacity:.35;cursor:not-allowed}.soundboard-note{font-size:9px;color:var(--muted);margin:12px 0 0;line-height:1.5}
