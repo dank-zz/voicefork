@@ -15,12 +15,20 @@ mod dsp;
 pub mod presets;
 pub use dsp::{AudioEffects, AudioProcessor};
 pub use presets::{AudioPreset, PresetError};
+pub use SoundboardError;
 
 /// Lock-free control handle for changing effects while the stream is running.
 #[derive(Clone)]
 pub struct AudioControl {
     updates: Arc<ArrayQueue<AudioEffects>>,
     peak_level: Arc<AtomicU32>,
+    soundboard: Arc<ArrayQueue<f32>>,
+}
+
+#[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
+pub enum SoundboardError {
+    #[error("sound clip does not fit in the soundboard buffer")]
+    BufferFull,
 }
 
 #[derive(Debug, Error, Clone, Copy, PartialEq, Eq)]
@@ -264,6 +272,7 @@ struct OutputStreamPipeline {
     output_channels: usize,
     controls: Arc<ArrayQueue<AudioEffects>>,
     peak_level: Arc<AtomicU32>,
+    soundboard: Arc<ArrayQueue<f32>>,
 }
 
 fn build_output_stream<T>(
@@ -283,6 +292,7 @@ where
         output_channels,
         controls,
         peak_level,
+        soundboard,
     } = pipeline;
     let mut resampler =
         LinearResampler::new(input_rate, output_rate, input_channels, output_channels);
@@ -311,6 +321,10 @@ where
 
                 resampler.process_frame(&queue, &mut frame);
                 processor.process_frame(&mut frame);
+                for sample in &mut frame {
+                    let sound = soundboard.pop().unwrap_or(0.0);
+                    *sample = (*sample + sound).clamp(-1.0, 1.0);
+                }
                 let peak = frame
                     .iter()
                     .fold(0.0_f32, |current, sample| current.max(sample.abs()));
@@ -387,9 +401,13 @@ pub fn start_passthrough(
 
     let controls = Arc::new(ArrayQueue::<AudioEffects>::new(8));
     let peak_level = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
+    let soundboard = Arc::new(ArrayQueue::<f32>::new(
+        (config.output_sample_rate as usize * config.channels as usize * 5).max(2048),
+    ));
     let control = AudioControl {
         updates: Arc::clone(&controls),
         peak_level: Arc::clone(&peak_level),
+        soundboard: Arc::clone(&soundboard),
     };
 
     let input = match input_format {
@@ -418,6 +436,7 @@ pub fn start_passthrough(
                 output_channels: config.channels as usize,
                 controls: Arc::clone(&controls),
                 peak_level: Arc::clone(&peak_level),
+                soundboard: Arc::clone(&soundboard),
             },
             output_f32,
         ),
@@ -607,6 +626,7 @@ mod tests {
         let control = AudioControl {
             updates: Arc::new(ArrayQueue::new(8)),
             peak_level: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
+            soundboard: Arc::new(ArrayQueue::new(32)),
         };
         control
             .update_effects(AudioEffects {
