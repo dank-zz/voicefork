@@ -6,4 +6,6 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+cpal.workspace = true
+crossbeam-queue = "0.3"
 thiserror.workspace = true
