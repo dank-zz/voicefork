@@ -229,6 +229,14 @@ fn output_u16(sample: f32) -> u16 {
     ((sample.clamp(-1.0, 1.0) * 0.5 + 0.5) * 65_535.0).round() as u16
 }
 
+fn push_latest(queue: &ArrayQueue<f32>, sample: f32) {
+    if let Err(sample) = queue.push(sample) {
+        // Keep the stream close to real time: discard one stale sample and retry.
+        let _ = queue.pop();
+        let _ = queue.push(sample);
+    }
+}
+
 fn build_input_stream<T>(
     device: &cpal::Device,
     config: &StreamConfig,
@@ -242,8 +250,8 @@ where
         config,
         move |samples: &[T], _| {
             for &sample in samples {
-                // Overflow drops the newest sample; the callback never waits.
-                let _ = queue.push(convert(sample));
+                // Overflow drops one stale sample; the callback never waits.
+                push_latest(&queue, convert(sample));
             }
         },
         |_| {},
@@ -370,8 +378,9 @@ pub fn start_passthrough(
         block_frames: 256,
     };
 
+    // Keep at most roughly 100 ms of captured audio to bound monitoring latency.
     let queue = Arc::new(ArrayQueue::<f32>::new(
-        (config.sample_rate as usize * config.input_channels as usize / 2).max(2048),
+        (config.sample_rate as usize * config.input_channels as usize / 10).max(2048),
     ));
 
     let controls = Arc::new(ArrayQueue::<AudioEffects>::new(8));
@@ -566,13 +575,13 @@ mod tests {
     }
 
     #[test]
-    fn input_queue_drops_newest_samples_when_full() {
+    fn input_queue_discards_stale_samples_when_full() {
         let queue = ArrayQueue::new(2);
-        let queued = queue.push(0.1).is_ok() as usize + queue.push(0.2).is_ok() as usize;
-        assert_eq!(queued, 2);
-        assert!(queue.push(0.3).is_err());
-        assert_eq!(queue.pop(), Some(0.1));
+        push_latest(&queue, 0.1);
+        push_latest(&queue, 0.2);
+        push_latest(&queue, 0.3);
         assert_eq!(queue.pop(), Some(0.2));
+        assert_eq!(queue.pop(), Some(0.3));
         assert_eq!(queue.pop(), None);
     }
 
