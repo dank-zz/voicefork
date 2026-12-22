@@ -5,6 +5,7 @@ use std::f32::consts::PI;
 
 /// User-adjustable effect settings. Default values leave audio unchanged.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AudioEffects {
     /// Linear pre-effect volume multiplier. 1.0 is unity gain.
     pub gain: f32,
@@ -26,6 +27,11 @@ pub struct AudioEffects {
     pub compressor_attack_ms: f32,
     pub compressor_release_ms: f32,
     pub compressor_makeup_db: f32,
+    /// Simple preallocated echo with a bounded delay line.
+    pub echo_enabled: bool,
+    pub echo_delay_ms: f32,
+    pub echo_feedback: f32,
+    pub echo_mix: f32,
 }
 
 impl AudioEffects {
@@ -44,6 +50,9 @@ impl AudioEffects {
         self.compressor_attack_ms = finite_clamp(self.compressor_attack_ms, 0.0, 500.0, 10.0);
         self.compressor_release_ms = finite_clamp(self.compressor_release_ms, 0.0, 2_000.0, 100.0);
         self.compressor_makeup_db = finite_clamp(self.compressor_makeup_db, -12.0, 24.0, 0.0);
+        self.echo_delay_ms = finite_clamp(self.echo_delay_ms, 10.0, 1_800.0, 300.0);
+        self.echo_feedback = finite_clamp(self.echo_feedback, 0.0, 0.85, 0.25);
+        self.echo_mix = finite_clamp(self.echo_mix, 0.0, 1.0, 0.2);
         self
     }
 }
@@ -74,6 +83,10 @@ impl Default for AudioEffects {
             compressor_attack_ms: 10.0,
             compressor_release_ms: 100.0,
             compressor_makeup_db: 0.0,
+            echo_enabled: false,
+            echo_delay_ms: 300.0,
+            echo_feedback: 0.25,
+            echo_mix: 0.2,
         }
     }
 }
@@ -114,6 +127,10 @@ pub struct AudioProcessor {
     low_gain: f32,
     mid_gain: f32,
     high_gain: f32,
+    echo_buffer: Vec<f32>,
+    echo_write_frame: usize,
+    echo_max_frames: usize,
+    echo_delay_frames: usize,
 }
 
 impl AudioProcessor {
@@ -121,6 +138,10 @@ impl AudioProcessor {
         let settings = settings.validated();
         let channels = channels.max(1);
         let sample_rate_f = sample_rate.max(1) as f32;
+        let echo_max_frames = ((sample_rate_f * 2.0) as usize).max(2);
+        let echo_delay_frames = ((settings.echo_delay_ms * 0.001 * sample_rate_f).round()
+            as usize)
+            .clamp(1, echo_max_frames - 1);
         Self {
             settings,
             sample_rate: sample_rate_f,
@@ -146,6 +167,10 @@ impl AudioProcessor {
             low_gain: db_to_gain(settings.eq_low_db),
             mid_gain: db_to_gain(settings.eq_mid_db),
             high_gain: db_to_gain(settings.eq_high_db),
+            echo_buffer: vec![0.0; echo_max_frames * channels],
+            echo_write_frame: 0,
+            echo_max_frames,
+            echo_delay_frames,
         }
     }
 
@@ -163,6 +188,9 @@ impl AudioProcessor {
         self.low_gain = db_to_gain(settings.eq_low_db);
         self.mid_gain = db_to_gain(settings.eq_mid_db);
         self.high_gain = db_to_gain(settings.eq_high_db);
+        self.echo_delay_frames = ((settings.echo_delay_ms * 0.001 * self.sample_rate).round()
+            as usize)
+            .clamp(1, self.echo_max_frames - 1);
         self.settings = settings;
     }
 
@@ -176,6 +204,13 @@ impl AudioProcessor {
         if frame.len() != self.channels {
             return;
         }
+
+        let echo_read_frame = (self.echo_write_frame + self.echo_max_frames
+            - self.echo_delay_frames)
+            % self.echo_max_frames;
+        let echo_enabled = self.settings.echo_enabled;
+        let echo_feedback = self.settings.echo_feedback;
+        let echo_mix = self.settings.echo_mix;
 
         for (channel, sample) in frame.iter_mut().enumerate() {
             let mut value = *sample;
@@ -248,8 +283,20 @@ impl AudioProcessor {
                 value *= self.compressor_gain[channel] * self.compressor_makeup;
             }
 
+            let echo_index = echo_read_frame * self.channels + channel;
+            let write_index = self.echo_write_frame * self.channels + channel;
+            let delayed = self.echo_buffer[echo_index];
+            if echo_enabled {
+                self.echo_buffer[write_index] =
+                    (value + delayed * echo_feedback).clamp(-1.0, 1.0);
+                value = value * (1.0 - echo_mix) + delayed * echo_mix;
+            } else {
+                self.echo_buffer[write_index] = 0.0;
+            }
+
             *sample = value.clamp(-1.0, 1.0);
         }
+        self.echo_write_frame = (self.echo_write_frame + 1) % self.echo_max_frames;
     }
 
     pub fn sample_rate(&self) -> u32 {
@@ -326,6 +373,29 @@ mod tests {
         let mut frame = [0.9];
         processor.process_frame(&mut frame);
         assert!(frame[0] < 0.9);
+    }
+
+    #[test]
+    fn echo_returns_delayed_signal_without_allocating_during_processing() {
+        let settings = AudioEffects {
+            echo_enabled: true,
+            echo_delay_ms: 100.0,
+            echo_feedback: 0.0,
+            echo_mix: 0.5,
+            ..AudioEffects::default()
+        };
+        let mut processor = AudioProcessor::new(settings, 1_000, 1);
+        let mut impulse = [1.0];
+        processor.process_frame(&mut impulse);
+        assert_eq!(impulse[0], 1.0);
+
+        for _ in 0..99 {
+            let mut silence = [0.0];
+            processor.process_frame(&mut silence);
+        }
+        let mut echo = [0.0];
+        processor.process_frame(&mut echo);
+        assert!((echo[0] - 0.5).abs() < 1.0e-6);
     }
 
     #[test]
