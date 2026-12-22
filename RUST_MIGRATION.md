@@ -19,7 +19,8 @@ The original Python implementation remains intact while the Rust implementation 
 - [ ] Replace the linear interpolator with a high-quality band-limited resampler.
 - [ ] Add soundboard, hotkeys, profiles and diagnostics.
 - [ ] Connect the Python RVC worker over a supervised IPC bridge.
-- [ ] Add signed Windows installers and release automation.
+- [x] Add manual Windows x64 executable artifact workflow.
+- [ ] Add signed Windows installers and MSI/NSIS release automation.
 
 ## Workspace layout
 
