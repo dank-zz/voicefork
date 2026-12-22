@@ -318,4 +318,45 @@ mod tests {
         processor.process_frame(&mut frame);
         assert_eq!(frame, [0.2]);
     }
+
+    #[test]
+    fn settings_can_change_without_recreating_processor() {
+        let mut processor = AudioProcessor::new(AudioEffects::default(), 48_000, 1);
+        processor.set_settings(AudioEffects { gain: 2.0, ..AudioEffects::default() });
+        let mut frame = [0.2];
+        processor.process_frame(&mut frame);
+        assert!((frame[0] - 0.4).abs() < 1.0e-6);
+        assert_eq!(processor.settings().gain, 2.0);
+    }
+
+    #[test]
+    fn invalid_settings_are_sanitized() {
+        let settings = AudioEffects {
+            gain: f32::NAN,
+            compressor_ratio: 100.0,
+            eq_low_db: f32::INFINITY,
+            ..AudioEffects::default()
+        }.validated();
+        assert_eq!(settings.gain, 1.0);
+        assert_eq!(settings.compressor_ratio, 20.0);
+        assert_eq!(settings.eq_low_db, 0.0);
+    }
+
+    #[test]
+    fn gate_and_compressor_keep_independent_envelopes() {
+        let settings = AudioEffects {
+            noise_gate_enabled: true,
+            compressor_enabled: true,
+            gate_attack_ms: 0.0,
+            compressor_attack_ms: 0.0,
+            compressor_threshold_db: -30.0,
+            ..AudioEffects::default()
+        };
+        let mut processor = AudioProcessor::new(settings, 48_000, 1);
+        let mut frame = [0.8];
+        processor.process_frame(&mut frame);
+        assert!(processor.gate_envelope[0] > 0.0);
+        assert!(processor.compressor_envelope[0] > 0.0);
+    }
+
 }
