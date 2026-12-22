@@ -87,7 +87,7 @@ impl LinearResampler {
         }
     }
 
-    fn read_frame(&self, queue: &ArrayQueue<f32>, frame: &mut [f32]) {
+    fn read_frame(queue: &ArrayQueue<f32>, frame: &mut [f32]) {
         for sample in frame {
             *sample = queue.pop().unwrap_or(0.0);
         }
@@ -97,8 +97,8 @@ impl LinearResampler {
     /// the stream builder and the method performs no heap allocation.
     fn process_frame(&mut self, queue: &ArrayQueue<f32>, output: &mut [f32]) {
         if !self.initialized {
-            self.read_frame(queue, &mut self.previous);
-            self.read_frame(queue, &mut self.next);
+            Self::read_frame(queue, &mut self.previous);
+            Self::read_frame(queue, &mut self.next);
             self.initialized = true;
         }
 
