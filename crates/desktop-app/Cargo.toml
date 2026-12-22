@@ -10,6 +10,8 @@ tauri-build = { version = "2" }
 
 [dependencies]
 tauri = { version = "2" }
+tauri-plugin-dialog = "2"
+hound = "3.5"
 serde.workspace = true
 serde_json.workspace = true
 voicefork-audio-devices = { path = "../audio-devices" }
