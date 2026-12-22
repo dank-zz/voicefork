@@ -237,6 +237,9 @@ fn decode_wav_for_output(path: &str, config: AudioConfig) -> Result<Vec<f32>, St
     if input_channels == 0 || spec.sample_rate == 0 {
         return Err("WAV file has invalid channel or sample-rate metadata".into());
     }
+    if reader.duration() as f64 / spec.sample_rate as f64 > 5.0 {
+        return Err("Soundboard clips are limited to 5 seconds in this preview".into());
+    }
 
     let input_samples = match spec.sample_format {
         hound::SampleFormat::Float => reader
