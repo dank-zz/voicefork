@@ -103,6 +103,19 @@ fn set_effects(effects: AudioEffects, state: State<'_, AppState>) -> Result<(), 
 }
 
 #[tauri::command]
+fn get_audio_peak(state: State<'_, AppState>) -> Result<f32, String> {
+    let audio = state
+        .audio
+        .lock()
+        .map_err(|_| "Audio state lock is poisoned".to_owned())?;
+    Ok(audio
+        .session
+        .as_ref()
+        .map(|session| session.control.peak_level())
+        .unwrap_or(0.0))
+}
+
+#[tauri::command]
 fn get_effects(state: State<'_, AppState>) -> Result<AudioEffects, String> {
     let audio = state
         .audio
@@ -172,6 +185,7 @@ fn main() {
             stop_audio,
             set_effects,
             get_effects,
+            get_audio_peak,
             get_presets,
             apply_preset,
             save_preset,
