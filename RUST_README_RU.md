@@ -79,6 +79,8 @@ cargo run -p voicefork-desktop
 
 Готовый исполняемый файл появится в `target\release\voicefork-desktop.exe`. Это пока не установщик: упаковка MSI/NSIS будет добавлена отдельно.
 
+Также можно получить Windows x64 preview через GitHub Actions: откройте вкладку **Actions**, выберите **Windows preview build**, нажмите **Run workflow**, а после успешной сборки скачайте артефакт `Voicefork-Rust-Edition-Windows-x64`.
+
 Первый запуск может занять несколько минут: Cargo загрузит и соберёт зависимости Tauri и аудиодвижка.
 
 ## Как пользоваться текущим preview
