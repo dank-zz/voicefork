@@ -52,14 +52,14 @@ def test_worker_process_ping_and_shutdown():
     assert process.stdin is not None
     assert process.stdout is not None
 
-    process.stdin.write(json.dumps({"id": 1, "command": "ping", "payload": {}}) + "\\n")
+    process.stdin.write(json.dumps({"id": 1, "command": "ping", "payload": {}}) + "\n")
     process.stdin.flush()
     ping = json.loads(process.stdout.readline())
     assert ping["type"] == "response"
     assert ping["id"] == 1
     assert ping["ok"] is True
 
-    process.stdin.write(json.dumps({"id": 2, "command": "shutdown", "payload": {}}) + "\\n")
+    process.stdin.write(json.dumps({"id": 2, "command": "shutdown", "payload": {}}) + "\n")
     process.stdin.flush()
     shutdown = json.loads(process.stdout.readline())
     assert shutdown["id"] == 2
