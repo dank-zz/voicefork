@@ -29,6 +29,16 @@ enum AudioCommand {
     GetPeak {
         reply: Sender<f32>,
     },
+    GetConfig {
+        reply: Sender<Option<AudioConfig>>,
+    },
+    PlaySound {
+        samples: Vec<f32>,
+        reply: Sender<Result<(), String>>,
+    },
+    StopSound {
+        reply: Sender<()>,
+    },
 }
 
 struct AudioRuntime {
@@ -91,6 +101,30 @@ impl AudioRuntime {
         let (reply, response) = mpsc::channel();
         self.sender
             .send(AudioCommand::GetPeak { reply })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())
+    }
+
+    fn config(&self) -> Result<Option<AudioConfig>, String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::GetConfig { reply })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())
+    }
+
+    fn play_sound(&self, samples: Vec<f32>) -> Result<(), String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::PlaySound { samples, reply })
+            .map_err(|error| error.to_string())?;
+        response.recv().map_err(|error| error.to_string())?
+    }
+
+    fn stop_sound(&self) -> Result<(), String> {
+        let (reply, response) = mpsc::channel();
+        self.sender
+            .send(AudioCommand::StopSound { reply })
             .map_err(|error| error.to_string())?;
         response.recv().map_err(|error| error.to_string())
     }
@@ -160,6 +194,28 @@ fn audio_owner_thread(receiver: Receiver<AudioCommand>) {
                     .unwrap_or(0.0);
                 let _ = reply.send(peak);
             }
+            AudioCommand::GetConfig { reply } => {
+                let config = session.as_ref().map(|active| active.config);
+                let _ = reply.send(config);
+            }
+            AudioCommand::PlaySound { samples, reply } => {
+                let result = session
+                    .as_ref()
+                    .ok_or_else(|| "Start audio monitoring before playing a sound".to_owned())
+                    .and_then(|active| {
+                        active
+                            .control
+                            .play_sound(&samples)
+                            .map_err(|error| error.to_string())
+                    });
+                let _ = reply.send(result);
+            }
+            AudioCommand::StopSound { reply } => {
+                if let Some(active) = session.as_ref() {
+                    active.control.stop_sound();
+                }
+                let _ = reply.send(());
+            }
         }
     }
 
@@ -171,6 +227,84 @@ fn audio_owner_thread(receiver: Receiver<AudioCommand>) {
 #[derive(Default)]
 struct AppState {
     audio: AudioRuntime,
+}
+
+fn decode_wav_for_output(path: &str, config: AudioConfig) -> Result<Vec<f32>, String> {
+    let mut reader = hound::WavReader::open(path)
+        .map_err(|error| format!("Cannot open WAV file: {error}"))?;
+    let spec = reader.spec();
+    let input_channels = spec.channels as usize;
+    if input_channels == 0 || spec.sample_rate == 0 {
+        return Err("WAV file has invalid channel or sample-rate metadata".into());
+    }
+
+    let input_samples = match spec.sample_format {
+        hound::SampleFormat::Float => reader
+            .samples::<f32>()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| format!("Cannot decode WAV samples: {error}"))?,
+        hound::SampleFormat::Int => {
+            if spec.bits_per_sample == 0 || spec.bits_per_sample > 32 {
+                return Err("Only integer WAV formats up to 32-bit are supported".into());
+            }
+            let scale = 2.0_f32.powi(spec.bits_per_sample as i32 - 1);
+            reader
+                .samples::<i32>()
+                .map(|sample| sample.map(|value| value as f32 / scale))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|error| format!("Cannot decode WAV samples: {error}"))?
+        }
+    };
+
+    if input_samples.is_empty() || input_samples.len() % input_channels != 0 {
+        return Err("WAV file contains no complete audio frames".into());
+    }
+    let input_frames = input_samples.len() / input_channels;
+    if input_frames as f64 / spec.sample_rate as f64 > 5.0 {
+        return Err("Soundboard clips are limited to 5 seconds in this preview".into());
+    }
+
+    let output_channels = config.channels as usize;
+    let output_rate = config.output_sample_rate as f64;
+    let input_rate = spec.sample_rate as f64;
+    let output_frames = ((input_frames as f64 * output_rate / input_rate).ceil() as usize).max(1);
+    let mut output = Vec::with_capacity(output_frames * output_channels);
+
+    for output_frame in 0..output_frames {
+        let source_position = output_frame as f64 * input_rate / output_rate;
+        let left_frame = (source_position.floor() as usize).min(input_frames - 1);
+        let right_frame = (left_frame + 1).min(input_frames - 1);
+        let fraction = (source_position - left_frame as f64) as f32;
+
+        if output_channels == 1 && input_channels > 1 {
+            let mut mono = 0.0;
+            for channel in 0..input_channels {
+                let left = input_samples[left_frame * input_channels + channel];
+                let right = input_samples[right_frame * input_channels + channel];
+                mono += left + (right - left) * fraction;
+            }
+            let mono = mono / input_channels as f32;
+            output.push(if mono.is_finite() { mono.clamp(-1.0, 1.0) } else { 0.0 });
+        } else {
+            for channel in 0..output_channels {
+                let source_channel = if input_channels == 1 {
+                    0
+                } else {
+                    channel % input_channels
+                };
+                let left = input_samples[left_frame * input_channels + source_channel];
+                let right = input_samples[right_frame * input_channels + source_channel];
+                let sample = left + (right - left) * fraction;
+                output.push(if sample.is_finite() {
+                    sample.clamp(-1.0, 1.0)
+                } else {
+                    0.0
+                });
+            }
+        }
+    }
+
+    Ok(output)
 }
 
 fn preset_directory(app: &AppHandle) -> Result<PathBuf, String> {
@@ -232,6 +366,21 @@ fn get_audio_peak(state: State<'_, AppState>) -> Result<f32, String> {
 }
 
 #[tauri::command]
+fn play_sound(path: String, state: State<'_, AppState>) -> Result<(), String> {
+    let config = state
+        .audio
+        .config()?
+        .ok_or_else(|| "Start audio monitoring before playing a sound".to_owned())?;
+    let samples = decode_wav_for_output(&path, config)?;
+    state.audio.play_sound(samples)
+}
+
+#[tauri::command]
+fn stop_sound(state: State<'_, AppState>) -> Result<(), String> {
+    state.audio.stop_sound()
+}
+
+#[tauri::command]
 fn get_presets() -> Vec<AudioPreset> {
     AudioPreset::built_in()
 }
@@ -285,6 +434,7 @@ fn load_preset(
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
             list_audio_devices,
@@ -293,6 +443,8 @@ fn main() {
             set_effects,
             get_effects,
             get_audio_peak,
+            play_sound,
+            stop_sound,
             get_presets,
             apply_preset,
             save_preset,
