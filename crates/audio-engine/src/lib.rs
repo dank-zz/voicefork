@@ -77,6 +77,14 @@ pub enum AudioEngineError {
     NoInputDevice,
     #[error("no default output audio device is available")]
     NoOutputDevice,
+    #[error("input audio device was not found: {0}")]
+    InputDeviceNotFound(String),
+    #[error("output audio device was not found: {0}")]
+    OutputDeviceNotFound(String),
+    #[error("could not enumerate input audio devices: {0}")]
+    InputEnumeration(#[from] cpal::DevicesError),
+    #[error("could not enumerate output audio devices: {0}")]
+    OutputEnumeration(cpal::DevicesError),
     #[error("could not read the default input configuration: {0}")]
     InputConfig(#[from] cpal::DefaultStreamConfigError),
     #[error("could not read the default output configuration: {0}")]
@@ -270,13 +278,35 @@ where
 /// match. Linear interpolation is a simple first resampler; a higher-quality
 /// band-limited resampler can replace it in a later DSP milestone.
 pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineError> {
+    start_passthrough(None, None)
+}
+
+/// Start monitoring using selected device names, or the system defaults when
+/// a selection is omitted. Names come from the current host's device listing.
+pub fn start_passthrough(
+    input_device_name: Option<&str>,
+    output_device_name: Option<&str>,
+) -> Result<PassthroughSession, AudioEngineError> {
     let host = cpal::default_host();
-    let input_device = host
-        .default_input_device()
-        .ok_or(AudioEngineError::NoInputDevice)?;
-    let output_device = host
-        .default_output_device()
-        .ok_or(AudioEngineError::NoOutputDevice)?;
+    let input_device = match input_device_name {
+        Some(name) => host
+            .input_devices()?
+            .find(|device| device.name().ok().as_deref() == Some(name))
+            .ok_or_else(|| AudioEngineError::InputDeviceNotFound(name.to_owned()))?,
+        None => host
+            .default_input_device()
+            .ok_or(AudioEngineError::NoInputDevice)?,
+    };
+    let output_device = match output_device_name {
+        Some(name) => host
+            .output_devices()
+            .map_err(AudioEngineError::OutputEnumeration)?
+            .find(|device| device.name().ok().as_deref() == Some(name))
+            .ok_or_else(|| AudioEngineError::OutputDeviceNotFound(name.to_owned()))?,
+        None => host
+            .default_output_device()
+            .ok_or(AudioEngineError::NoOutputDevice)?,
+    };
 
     let input_supported = input_device.default_input_config()?;
     let output_supported = output_device
