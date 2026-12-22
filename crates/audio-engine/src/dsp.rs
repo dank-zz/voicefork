@@ -192,10 +192,10 @@ impl AudioProcessor {
             } else {
                 self.gate_close
             };
-            self.envelope[channel] += envelope_coeff * (level - self.envelope[channel]);
+            self.gate_envelope[channel] += envelope_coeff * (level - self.gate_envelope[channel]);
 
             if self.settings.noise_gate_enabled {
-                let target = if self.envelope[channel] >= self.gate_threshold {
+                let target = if self.gate_envelope[channel] >= self.gate_threshold {
                     1.0
                 } else {
                     0.0
