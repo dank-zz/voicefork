@@ -61,6 +61,34 @@ pub struct PassthroughSession {
     pub config: AudioConfig,
 }
 
+/// Push input samples without waiting. When full, newest samples are dropped.
+/// Returns the number of samples successfully queued.
+fn enqueue_input(queue: &ArrayQueue<f32>, samples: &[f32]) -> usize {
+    let mut queued = 0;
+    for &sample in samples {
+        if queue.push(sample).is_ok() {
+            queued += 1;
+        }
+    }
+    queued
+}
+
+/// Fill an output block from the queue, zero-filling any underrun.
+/// Returns the number of samples read from the queue.
+fn dequeue_output(queue: &ArrayQueue<f32>, output: &mut [f32]) -> usize {
+    let mut read = 0;
+    for sample in output {
+        match queue.pop() {
+            Some(value) => {
+                *sample = value;
+                read += 1;
+            }
+            None => *sample = 0.0,
+        }
+    }
+    read
+}
+
 /// Open and start a low-latency passthrough on the system's default devices.
 ///
 /// This initial implementation intentionally requires matching f32 device
@@ -110,10 +138,7 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
         .build_input_stream(
             &input_config,
             move |samples: &[f32], _| {
-                for sample in samples {
-                    // On overflow, drop the newest sample; never wait in the callback.
-                    let _ = input_queue.push(*sample);
-                }
+                let _ = enqueue_input(&input_queue, samples);
             },
             |_| {},
             None,
@@ -124,9 +149,7 @@ pub fn start_default_passthrough() -> Result<PassthroughSession, AudioEngineErro
         .build_output_stream(
             &output_config,
             move |samples: &mut [f32], _| {
-                for sample in samples {
-                    *sample = queue.pop().unwrap_or(0.0);
-                }
+                let _ = dequeue_output(&queue, samples);
             },
             |_| {},
             None,
@@ -180,5 +203,40 @@ mod tests {
         let mut output = [0.0; 2];
         passthrough_block(&input, &mut output);
         assert_eq!(output, [0.1, 0.2]);
+    }
+
+    #[test]
+    fn input_queue_drops_newest_samples_when_full() {
+        let queue = ArrayQueue::new(2);
+        let queued = enqueue_input(&queue, &[0.1, 0.2, 0.3]);
+
+        assert_eq!(queued, 2);
+        assert_eq!(queue.pop(), Some(0.1));
+        assert_eq!(queue.pop(), Some(0.2));
+        assert_eq!(queue.pop(), None);
+    }
+
+    #[test]
+    fn output_queue_zero_fills_underrun() {
+        let queue = ArrayQueue::new(2);
+        queue.push(0.4).unwrap();
+        queue.push(-0.2).unwrap();
+        let mut output = [9.0; 3];
+
+        let read = dequeue_output(&queue, &mut output);
+
+        assert_eq!(read, 2);
+        assert_eq!(output, [0.4, -0.2, 0.0]);
+    }
+
+    #[test]
+    fn output_queue_returns_silence_when_empty() {
+        let queue = ArrayQueue::new(4);
+        let mut output = [1.0; 4];
+
+        let read = dequeue_output(&queue, &mut output);
+
+        assert_eq!(read, 0);
+        assert_eq!(output, [0.0; 4]);
     }
 }
