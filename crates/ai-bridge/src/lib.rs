@@ -19,7 +19,7 @@ pub struct WorkerRequest {
     pub payload: Value,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkerEnvelope {
     #[serde(rename = "type")]
     pub kind: String,
