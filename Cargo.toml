@@ -1,0 +1,26 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/audio-devices",
+    "crates/audio-engine",
+    "crates/ai-bridge",
+    "crates/desktop-app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.94"
+
+[workspace.dependencies]
+thiserror = "1.0"
+cpal = "0.15.3"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

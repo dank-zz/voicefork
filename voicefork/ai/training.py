@@ -163,10 +163,16 @@ class TrainJob:
                 subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True)
             else:
                 if hasattr(os, "killpg"):   # POSIX: the job runs in its own process group (see _run)
-                    try:
-                        os.killpg(p.pid, signal.SIGKILL)
-                    except OSError:
-                        p.kill()
+                    # Repeat briefly to cover children racing with the initial group signal.
+                    for _ in range(10):
+                        try:
+                            os.killpg(p.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            break
+                        except OSError:
+                            p.kill()
+                            break
+                        time.sleep(0.02)
                 else:                       # Windows has no process groups here
                     p.kill()
 

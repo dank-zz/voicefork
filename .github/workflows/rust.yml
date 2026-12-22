@@ -1,0 +1,42 @@
+name: Rust checks
+
+on:
+  push:
+    branches: [main, rust-foundation]
+  pull_request:
+    branches: [main, rust-foundation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Check Rust workspace (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install stable Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Check desktop JavaScript syntax
+        run: node --check crates/desktop-app/ui/app.js
+
+      - name: Validate Tauri configuration
+        run: python -m json.tool crates/desktop-app/tauri.conf.json
+
+      - name: Run tests
+        run: cargo test --workspace
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
